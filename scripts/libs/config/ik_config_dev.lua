@@ -29,6 +29,7 @@ local rigDefaults = {
     mesh = "",
 	mesh_location_offset = uevrUtils.vector(0,0,0),
 	mesh_rotation_offset = uevrUtils.rotator(0,0,0),
+	mesh_scale_offset = {1,1,1},
 	animation_mesh = "",
 	animation_location_offset = uevrUtils.vector(0,0,0),
 	animation_rotation_offset = uevrUtils.rotator(0,0,0),
@@ -43,6 +44,8 @@ local rigDefaults = {
 	debug_sphere_boneTwist = true,
 	debug_sphere_forearmTwist = true,
 	parent_type = M.ParentType.PAWN_ROOT,
+	enhanced_stabilization = false,
+	enhanced_shoulder_stabilization = false,
 	hide_body = false,
 	spine_bone_name = "",
 	left_shoulder_bone_name = "",
@@ -66,6 +69,7 @@ local solverDefaults = {
     wrist_bone = "",
     twist_bones = {},
 	incremental_forearm_twist = false,
+	wrist_roll_compensation = false,
 	sort_order = 0,
 	smoothing = 0,
 	enhanced_stability = false,
@@ -146,6 +150,14 @@ local function getConfigWidgets(m_paramManager)
                 initialValue = {0,0,0}
             },
             {
+                widgetType = "drag_float3",
+                id = widgetPrefix .. "mesh_scale_offset",
+                label = "Scale",
+                speed = 0.01,
+                range = {0.01, 10},
+                initialValue = {1,1,1}
+            },
+            {
                 widgetType = "combo",
                 id = widgetPrefix .. "parent_type",
                 label = "Rig Parent",
@@ -153,6 +165,21 @@ local function getConfigWidgets(m_paramManager)
                 initialValue = 1,
                 width = 263
             },
+            {
+                widgetType = "checkbox",
+                id = widgetPrefix .. "enhanced_stabilization",
+                label = "Enhanced Stabilization",
+                initialValue = false
+            },
+            { widgetType = "begin_group", id = widgetPrefix .. "shoulder_stabilization_group", isHidden = true },
+            { widgetType = "indent", width = 20 },
+            {
+                widgetType = "checkbox",
+                id = widgetPrefix .. "enhanced_shoulder_stabilization",
+                label = "Enhanced Shoulder Stabilization",
+                initialValue = false
+            },
+            { widgetType = "unindent", width = 20 }, { widgetType = "end_group" },
             {
                 widgetType = "checkbox",
                 id = widgetPrefix .. "hide_body",
@@ -727,6 +754,12 @@ local function getConfigWidgets(m_paramManager)
 							label = "Use Pitch-Stable Forearm Twist",
 							initialValue = false
 						},
+						{
+							widgetType = "checkbox",
+							id = widgetPrefix .. "wrist_roll_compensation",
+							label = "Wrist Roll Compensation",
+							initialValue = false
+						},
 					{ widgetType = "end_group" },
 				{
 					widgetType = "tree_pop"
@@ -897,14 +930,25 @@ local function updateSolverSelectionUI(rigParams)
 	configui.setValue(widgetPrefix .. "solver_select", selectedIndex, true)
 end
 
+local function updateShoulderControl(enhanced, parent)
+	local id = widgetPrefix .. "enhanced_shoulder_stabilization"
+	local available = parent == M.ParentType.HMD
+	configui.setHidden(widgetPrefix .. "shoulder_stabilization_group", enhanced ~= true)
+	configui.disableWidget(id, not available)
+	configui.setLabel(id, available and "Enhanced Shoulder Stabilization" or "Enhanced Shoulder Stabilization (requires HMD parent)")
+end
+
 local function updateSetting(key, value)
+	if key == "enhanced_stabilization" or key == "parent_type" then
+		updateShoulderControl(configui.getValue(widgetPrefix .. "enhanced_stabilization"), configui.getValue(widgetPrefix .. "parent_type"))
+	end
 	if key == "end_control_type" then
 		value = value == 1 and M.ControllerType.LEFT_CONTROLLER or M.ControllerType.RIGHT_CONTROLLER
 	end
 	local profileId = getActiveProfileId()
 	if profileId == nil then return end
 
-	if key == "mesh" or key == "animation_mesh" or key == "animation_location_offset" or key == "animation_rotation_offset" or key == "mesh_location_offset" or key == "mesh_rotation_offset" or key == "show_debug_meshes" or key == "parent_type"  or key == "hide_body" or key == "spine_bone_name" or key == "left_shoulder_bone_name" or key == "right_shoulder_bone_name" or key == "shoulder_width_scale" or key == "animation_ik_pose_authoritative"
+	if key == "mesh" or key == "animation_mesh" or key == "animation_location_offset" or key == "animation_rotation_offset" or key == "mesh_location_offset" or key == "mesh_rotation_offset" or key == "mesh_scale_offset" or key == "show_debug_meshes" or key == "parent_type" or key == "enhanced_shoulder_stabilization" or key == "enhanced_stabilization" or key == "hide_body" or key == "spine_bone_name" or key == "left_shoulder_bone_name" or key == "right_shoulder_bone_name" or key == "shoulder_width_scale" or key == "animation_ik_pose_authoritative"
 		or key == "debug_sphere_jointTarget" or key == "debug_sphere_effector" or key == "debug_sphere_solvedElbow" or key == "debug_sphere_solvedEnd"
 		or key == "debug_sphere_desiredPole" or key == "debug_sphere_boneElbow" or key == "debug_sphere_boneTwist" or key == "debug_sphere_forearmTwist" then
 		pmSet({profileId, key}, value, true)
@@ -928,6 +972,7 @@ local function updateUI(rigParams)
 		setUIValue(key, v)
 	end
 
+	updateShoulderControl(rigParams.enhanced_stabilization, rigParams.parent_type)
 	local solverParams = getSelectedSolverParams(rigParams)
 	for key, value in pairs(solverDefaults) do
 		if key == "twist_bones" then

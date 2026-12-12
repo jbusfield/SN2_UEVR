@@ -1,6 +1,194 @@
+-- Credits: Portions of the following code courtesy of LukasBlaster where noted
+
+--[[
+Usage
+    Drop the lib folder containing this file into your project folder
+    Add code like this in your script:
+		local widgetModule = require('libs/widget')
+
+    Image host widgets
+		UUserWidget is abstract and Lua cannot define new widget classes, so widgetModule.createImageWidget
+		borrows a loaded Widget Blueprint class to act as the host. The host is chosen automatically and generically:
+		it must derive directly from UserWidget and have no Blueprint event graph, so no game logic can run against
+		the replaced content. The host's original widget tree is discarded and replaced with an empty CanvasPanel
+		before the image is added. The chosen class is cached and re-chosen after each level change.
+		To show it in world space use widgetComponent.createImageComponent (libs/widgetcomponent).
+		Images and text can also be added to an existing UserWidget whose root is a CanvasPanel.
+
+	Canvas layout
+		Image:addToWidget, Image:setLayout, Text:addToWidget and Text:setLayout share one opts table:
+			align     - one of widgetModule.Image.ALIGN (Text.ALIGN is the same table). Both anchors are set to that point.
+			alignment - slate alignment vector2D. Defaults to the align point, which pins that point of the widget to the anchor.
+			offset    - vector2D from the anchor. position is used when offset is omitted. Default (0, 0).
+			zOrder    - default 999.
+		A vector2D passed in place of opts (a value with an X field) is treated as position.
+		addToWidget with no opts uses position (50, 50).
+		setLayout and setPosition update a widget that addToWidget has already parented.
+
+	Available functions:
+
+    widgetModule.enableTextureCache - when true, Image:setTexture keeps imported textures by file name and reuses them.
+		Default false. An entry that is no longer a Texture2D is imported again. destroyAll clears the cache.
+
+    widgetModule.loadTexture(imageName, (optional)path) - imports path .. imageName as a Texture2D and returns it,
+		or nil when the import fails. Uses the texture cache when enableTextureCache is true. Pass the result to
+		image:setTextureObject. Two path forms:
+		- "$data" (default): a file in the profile's data folder, "$data/" .. path .. imageName. path defaults to
+		  "images/". The plugin keeps the path inside the data folder.
+		- "/Game/": when path (or imageName, with path nil) starts with "/Game/", a raw image file in the game's
+		  Content folder or its pak, such as a hardware cursor .png. Not a cooked Texture2D asset. "." and ".."
+		  segments are refused.
+        example:
+            image:setTexture("T_UI_DefaultCursor_32x32.png", "/Game/UI/UI_Assets/UI_texture_MouseCursor/")
+
+    widgetModule.Image.ALIGN - anchor points as {x, y} from 0 to 1:
+		TOP_LEFT, TOP_CENTER, TOP_RIGHT, CENTER_LEFT, CENTER, CENTER_RIGHT,
+		BOTTOM_LEFT, BOTTOM_CENTER, BOTTOM_RIGHT.
+		widgetModule.Text.ALIGN is the same table.
+
+    widgetModule.Image.new(maxDim) - creates an image. Call addToWidget to parent it.
+		maxDim is the longest side in slate units (default 128). Aspect ratio is preserved when a texture is set.
+		widgetModule.Image.new(imageName, maxDim) also loads that file immediately via setTexture.
+		Assign image.texture to an already loaded Texture2D before addToWidget to use it in place of a file import.
+        example:
+            local image = widgetModule.Image.new(300)
+            image:setTexture("Stupefy.png")
+            image:addToWidget(widget, {
+                align = widgetModule.Image.ALIGN.BOTTOM_RIGHT,
+                offset = uevrUtils.vector2D(-170, -100),
+            })
+
+    image:setTexture(imageName, (optional)path, (optional)hideIfMissing) - imports path .. imageName as a
+		Texture2D via widgetModule.loadTexture (either path form) and sizes the brush so its longest side is maxDim.
+		hideIfMissing defaults to true: a failed import collapses an image that is
+		already on a widget and returns false. Returns true when the texture is applied.
+		Call it before or after addToWidget.
+
+    image:setTextureObject(texture) - applies an already loaded Texture2D, such as one from widgetModule.loadTexture,
+		and sizes the brush so its longest side is maxDim. Returns false, leaving the image unchanged, when texture
+		is not a valid Texture2D. Call it before or after addToWidget.
+    image:setVisible(visible) - shows or collapses the image. A hidden image stays collapsed when a texture is set.
+		A shown image stays collapsed until it has a texture or a color.
+    image:setColor(hex) - tints the image, "#RRGGBB" or "#RRGGBBAA". An image with a color and no texture
+		draws as a solid rectangle of its draw size.
+    image:setSize(size2D) - sets the draw size directly. A later setTexture or setTextureObject sizes it from maxDim.
+    image:setRenderScale(scale) - scales the drawn image about its center without changing its layout size.
+		A large maxDim scaled down this way keeps a large texture sharp at a small size.
+
+    image:addToWidget(widget, (optional)opts) - parents a UImage on widget's CanvasPanel root.
+		Returns false when widget has no CanvasPanel root or the image could not be created. See Canvas layout.
+
+    image:setLayout(opts) - applies Canvas layout to an image addToWidget has parented, and sets the slot size to the brush.
+    image:setPosition(position2D) - setLayout with that position.
+    image:remove() - RemoveFromParent, then drops the image, slot and texture.
+
+    widgetModule.Text.new((optional)text) - creates a text block. Call addToWidget to parent it.
+		text defaults to "". setText, setColor, setFontSize and setFont store their values and apply them when the
+		TextBlock is created, so they can be called before addToWidget.
+        example:
+            local label = widgetModule.Text.new("12")
+            label:setColor("#F9C046FF")
+            label:setFontSize(20)
+            label:setFont("/Engine/EngineFonts/Roboto.Roboto", "Regular")
+            label:addToWidget(widget, { align = widgetModule.Text.ALIGN.CENTER })
+
+    text:setText(text) - sets the string. 
+    text:setColor(hex) - "#RRGGBB" or "#RRGGBBAA".
+    text:setFontSize(size) - slate font size.
+    text:setFont((optional)fontPath, (optional)typeface) - font asset path, and a typeface name such as
+		"Regular", "Bold", "Italic" or a game face such as "Body". A fontPath applies that font asset.
+		A typeface applies that face. Either argument can be left nil.
+    text:addToWidget(widget, (optional)opts) - parents a UTextBlock on widget's CanvasPanel root.
+		The slot is auto-sized to the text. Returns false when widget has no CanvasPanel root. See Canvas layout.
+    text:setLayout(opts) - applies Canvas layout to text addToWidget has parented. The slot stays auto-sized.
+    text:setPosition(position2D) - setLayout with that position.
+    text:remove() - RemoveFromParent, then drops the text block and slot.
+    text:setVisible(visible) - shows or collapses the text block. Can be called before addToWidget.
+    text:getDesiredSize() - the laid out size of the text as a vector2D, or nil before addToWidget.
+
+    widgetModule.UserWidget.new((optional)opts) - creates an empty host UserWidget whose root is a CanvasPanel and
+		tracks it, so destroyAll removes it. Use it for a widget shown in the viewport. Returns a UserWidget or nil
+		if no host widget class could be found or created. Pass it to image:addToWidget or text:addToWidget.
+		With no opts it is created exactly like createHostWidget. opts:
+			zOrder     - AddToViewport(zOrder). Omitted: not added to the viewport.
+			visibility - ESlateVisibility number passed to SetVisibility, e.g. 3 (HitTestInvisible). Omitted: unchanged.
+			ignoreInUI - true: libs/ui ignores it, so ui does not treat it as the game widget whose class it borrows.
+        example:
+            local host = widgetModule.UserWidget.new({ zOrder = 100, ignoreInUI = true })
+            image:addToWidget(host, { align = widgetModule.Image.ALIGN.CENTER })
+
+    userWidget:getWidget() - the UUserWidget, or nil once it has been removed, freed, or its address reused.
+    userWidget:isLive() - true while getWidget() returns the widget.
+    userWidget:remove() - stops ui ignoring it, removes it from its parent and drops it. Safe to call more than once.
+
+    widgetModule.createHostWidget() - creates an empty host UserWidget whose root is a CanvasPanel.
+		Returns hostWidget or nil if no host widget class could be found or created.
+		The widget is not tracked: the caller owns its lifetime. Use it when something else owns the widget,
+		such as a WidgetComponent. For a viewport widget use widgetModule.UserWidget.new.
+        example:
+            local host = widgetModule.createHostWidget()
+            image:addToWidget(host, { align = widgetModule.Image.ALIGN.CENTER })
+
+    widgetModule.createImageWidget(imageSize) - creates a host UserWidget containing a single centered Image.
+		Returns hostWidget, image or nil if no host widget class could be found or created.
+		imageSize is the image's maximum dimension. The returned image is a widgetModule.Image, so use
+		image:setTexture("Name.png") to change what it shows.
+        example:
+            local hostWidget, image = widgetModule.createImageWidget(40)
+
+    widgetModule.destroyAll() - destroys every Image, Text and UserWidget this module created, and clears the texture cache
+		and the cached host widget class. Called automatically before level changes and on script reset.
+        example:
+            widgetModule.destroyAll()
+
+    widgetModule.findWidget(widgetTree, widgetName) - first descendant of widgetTree.RootWidget whose short
+		name equals widgetName, or nil. widgetName may be a string or an FName. Replaces UWidgetTree::FindWidget.
+		Walks UPanelWidget children and UContentWidget content.
+        example:
+            local button = widgetModule.findWidget(widget.WidgetTree, "InvisibleButton")
+
+    widgetModule.getWidgetFromName(userWidget, widgetName) - the same search, starting at userWidget.WidgetTree.
+		Replaces UUserWidget::GetWidgetFromName.
+        example:
+            local logo = widgetModule.getWidgetFromName(menu, "LogoImage")
+
+    widgetModule.logWidgetDescendants(userWidget, (optional)logLevel) - logs each descendant as
+		"name [Type]", indented by depth. logLevel defaults to LogLevel.Info.
+        example:
+            widgetModule.logWidgetDescendants(menu)
+
+    widgetModule.getEditableFields(widget) - field descriptors for a widget editor. Each entry is
+		{ id, label, kind, get, set, options, min, max, step }. Actions use invoke in place of set.
+		kind is "readonly", "enum", "bool", "number", "color", "vector2", "asset" or "action".
+		Every widget includes name and type, plus visibility, enabled, render opacity, remove and layout
+		prepass when the widget exposes them. Image brush color, size and source are included when the
+		widget exposes brush functions.
+        example:
+            local fields = widgetModule.getEditableFields(logo)
+
+    widgetModule.dumpWidgetEditableFields(userWidget) - walks the widget tree, writes widget_parameters.json
+		and returns the same table: { root = shortName, tree = { name, type, fields, children } }.
+		Each field record stores label, kind, whether get/set/invoke exist, the current value, and enum options.
+		Returns nil when userWidget or its WidgetTree is invalid.
+        example:
+            widgetModule.dumpWidgetEditableFields(menu)
+
+    widgetModule.setLogLevel(val) - sets the logging level for widget messages
+        example:
+            widgetModule.setLogLevel(LogLevel.Debug)
+
+    widgetModule.print(text, (optional)logLevel) - prints a message at the given (or Debug) log level
+        example:
+            widgetModule.print("Host widget ready")
+
+
+]]--
+
 local uevrUtils = require('libs/uevr_utils')
+local plugin = require('libs/core/plugin')
 
 local M = {}
+M.enableTextureCache = false
 
 local currentLogLevel = LogLevel.Error
 function M.setLogLevel(val)
@@ -12,6 +200,573 @@ function M.print(text, logLevel)
         uevrUtils.print("[widget] " .. text, logLevel)
     end
 end
+
+-- Declared here so Image and Text can accept one in addToWidget; its functions follow createHostWidget
+local UserWidget = {}
+UserWidget.__index = UserWidget
+UserWidget.createdWidgets = {}
+
+-- A UserWidget wrapper gives its live widget, or nil when that widget is gone. Other values are returned unchanged
+local function resolveHostWidget(widget)
+	if getmetatable(widget) == UserWidget then return widget:getWidget() end
+	return widget
+end
+
+local Image = {}
+Image.__index = Image
+Image.createdImages = {}
+Image.textureCache = {}
+Image.ALIGN = {
+	TOP_LEFT      = {0,   0},
+	TOP_CENTER    = {0.5, 0},
+	TOP_RIGHT     = {1,   0},
+	CENTER_LEFT   = {0,   0.5},
+	CENTER        = {0.5, 0.5},
+	CENTER_RIGHT  = {1,   0.5},
+	BOTTOM_LEFT   = {0,   1},
+	BOTTOM_CENTER = {0.5, 1},
+	BOTTOM_RIGHT  = {1,   1},
+}
+function Image.new(imageName, maxDim)
+	local self = setmetatable({}, Image)
+	if type(imageName) == "number" and maxDim == nil then
+		maxDim = imageName
+		imageName = nil
+	end
+	self.maxDim = maxDim or 128
+	self.drawSize = uevrUtils.vector2D(self.maxDim, self.maxDim)
+	self.image = nil
+	self.slot = nil
+	self.texture = nil
+	if imageName then
+		self:setTexture(imageName)
+	end
+	table.insert(Image.createdImages, self)
+	return self
+end
+function Image.destroyAll()
+	for i = 1, #Image.createdImages do
+		local inst = Image.createdImages[i]
+		if inst ~= nil and inst.remove ~= nil then
+			inst:remove()
+		end
+	end
+	Image.createdImages = {}
+	Image.textureCache = {}
+end
+
+-- hex is "#RRGGBB" or "#RRGGBBAA"
+local function linearColorFromHex(hex)
+	local function channel(i, default) return (tonumber(hex:sub(i, i + 1), 16) or default) / 255 end
+	return uevrUtils.color_from_rgba(channel(2, 0), channel(4, 0), channel(6, 0), channel(8, 255))
+end
+
+-- stale/recycled cache entries can pass getValid but lose Texture2D methods
+local function isTexture(texture)
+	return uevrUtils.getValid(texture) ~= nil and texture.Blueprint_GetSizeX ~= nil and texture.Blueprint_GetSizeY ~= nil
+end
+
+local GAME_PATH_PREFIX = "/Game/"
+local projectContentDir = nil
+
+-- The project's Content folder ("C:/.../<Game>/Content/"), read once.
+-- FString returns can end with a hidden null character, so it is stripped.
+local function getProjectContentDir()
+	if projectContentDir == nil and kismet_system_library ~= nil then
+		local dir = kismet_system_library:GetProjectContentDirectory()
+		if type(dir) == "string" then
+			dir = dir:gsub("%z", "")
+			if dir ~= "" then projectContentDir = dir end
+		end
+	end
+	return projectContentDir
+end
+
+-- /Game/ paths do not pass through the plugin's $data sandbox, so apply the same segment rules here:
+-- no "." or ".." segments and no ":" or "\" inside a segment, so the path stays inside the Content folder.
+local function isSafeGamePath(relative)
+	for segment in string.gmatch(relative, "[^/]+") do
+		if segment == "." or segment == ".." or segment:find("[:\\]") ~= nil then return false end
+	end
+	return true
+end
+
+-- imageName and path together name either a file in the profile's data folder ("$data/" .. path .. imageName,
+-- path defaults to "images/") or, when they start with "/Game/", a raw image file in the game's Content
+-- folder or its pak (not a cooked Texture2D asset).
+function M.loadTexture(imageName, path)
+	if imageName == nil then return nil end
+	local isGamePath = (path or imageName):sub(1, #GAME_PATH_PREFIX) == GAME_PATH_PREFIX
+	if path == nil then path = isGamePath and "" or "images/" end
+	local fileName = path .. imageName
+	-- KNOWN ISSUE: this cache can return the wrong image. Imported textures are not rooted, so one that no image
+	-- is showing can be garbage collected. A later import (another file) can then reuse its address, and
+	-- isTexture still passes because a valid Texture2D is there, so this file name returns the other file's
+	-- texture. Comparing the cached texture's full name (see isSameLiveObject) would reject it. tutorial.lua's
+	-- getTexture had the same issue.
+	if M.enableTextureCache then
+		local texture = Image.textureCache[fileName]
+		if isTexture(texture) then return texture end
+		Image.textureCache[fileName] = nil
+	end
+	local texture = nil
+	if isGamePath then
+		local relative = fileName:sub(#GAME_PATH_PREFIX + 1)
+		if not isSafeGamePath(relative) then
+			M.print("Refusing texture path outside the game's Content folder: " .. fileName, LogLevel.Warning)
+			return nil
+		end
+		local contentDir = getProjectContentDir()
+		if contentDir == nil or kismet_rendering_library == nil then return nil end
+		texture = kismet_rendering_library:ImportFileAsTexture2D(uevrUtils.get_world(), contentDir .. relative)
+	else
+		-- The plugin resolves $data and keeps the path inside the data folder
+		local result = plugin.executeFunction(kismet_rendering_library, "ImportFileAsTexture2D", uevrUtils.get_world(), "$data/" .. fileName)
+		texture = result and result.ReturnValue
+	end
+	if not isTexture(texture) then return nil end
+	if M.enableTextureCache then
+		Image.textureCache[fileName] = texture
+	end
+	return texture
+end
+
+-- exists() passes for a new object that reuses a freed address; the full name rejects it
+local function isSameLiveObject(obj, fullName)
+	return uevrUtils.getValid(obj) ~= nil and fullName ~= nil and obj:get_full_name() == fullName
+end
+
+-- The image and its slot, only while they are still the ones addToWidget created
+local function liveImage(image)
+	return isSameLiveObject(image.image, image.imageName) and image.image or nil
+end
+local function liveSlot(image)
+	return isSameLiveObject(image.slot, image.slotName) and image.slot or nil
+end
+
+-- Newer engines (for example Silent Hill f) replaced UImage SetBrushSize with SetDesiredSizeOverride
+local function setBrushSize(widget, size)
+	if widget.SetBrushSize ~= nil then
+		widget:SetBrushSize(size)
+	elseif widget.SetDesiredSizeOverride ~= nil then
+		widget:SetDesiredSizeOverride(size)
+	end
+end
+
+-- Collapsed while hidden or while there is nothing to draw
+local function updateImageVisibility(image)
+	local widget = liveImage(image)
+	if widget == nil then return end
+	local visible = not image.hidden and (image.texture ~= nil or image.color ~= nil)
+	widget:SetVisibility(visible and 0 or 1) -- Visible or Collapsed
+end
+
+function Image:setTextureObject(texture)
+	if not isTexture(texture) then return false end
+	self.texture = texture
+	local w, h = texture:Blueprint_GetSizeX(), texture:Blueprint_GetSizeY()
+	if w > 0 and h > 0 then
+		local scale = self.maxDim / math.max(w, h)
+		self.drawSize = uevrUtils.vector2D(w * scale, h * scale)
+	else
+		self.drawSize = uevrUtils.vector2D(self.maxDim, self.maxDim)
+	end
+	local widget = liveImage(self)
+	if widget ~= nil then
+		widget:SetBrushFromTexture(texture, true)
+		setBrushSize(widget, self.drawSize)
+		updateImageVisibility(self)
+		local slot = liveSlot(self)
+		if slot ~= nil then
+			slot:SetSize(self.drawSize)
+		end
+	end
+	return true
+end
+
+function Image:setTexture(imageName, path, hideIfMissing)
+	if hideIfMissing == nil then hideIfMissing = true end
+	if self:setTextureObject(M.loadTexture(imageName, path)) then return true end
+	local widget = hideIfMissing and liveImage(self) or nil
+	if widget ~= nil then
+		widget:SetVisibility(1) -- Collapsed
+	end
+	return false
+end
+
+function Image:setVisible(visible)
+	self.hidden = visible == false
+	updateImageVisibility(self)
+end
+
+-- Without a texture the image draws as a solid rectangle of this color
+function Image:setColor(hex)
+	if type(hex) ~= "string" then return end
+	self.color = hex
+	local widget = liveImage(self)
+	if widget ~= nil then
+		widget:SetColorAndOpacity(linearColorFromHex(hex))
+		updateImageVisibility(self)
+	end
+end
+
+function Image:setRenderScale(scale)
+	self.renderScale = scale
+	local widget = liveImage(self)
+	if widget ~= nil then
+		widget:SetRenderScale(uevrUtils.vector2D(scale, scale))
+	end
+end
+
+function Image:setSize(size2D)
+	if size2D == nil then return end
+	self.drawSize = uevrUtils.vector2D(size2D.X, size2D.Y)
+	local widget = liveImage(self)
+	if widget ~= nil then
+		setBrushSize(widget, self.drawSize)
+		local slot = liveSlot(self)
+		if slot ~= nil then
+			slot:SetSize(self.drawSize)
+		end
+	end
+end
+
+local function setSlotLayout(slot, opts)
+	opts = opts or {}
+
+	local offset = opts.offset or opts.position or uevrUtils.vector2D(0, 0)
+	local align = opts.align
+
+	local ax, ay = 0, 0
+	if align ~= nil then
+		if type(align) ~= "table" or align[1] == nil then return false end
+		ax, ay = align[1], align[2]
+	end
+
+	local pt = uevrUtils.vector2D(ax, ay)
+	local anchors = slot:GetAnchors()
+	anchors.Minimum = pt
+	anchors.Maximum = pt
+	slot:SetAnchors(anchors)
+	slot:SetAlignment(opts.alignment or pt)
+	slot:SetPosition(offset)
+	slot:SetZOrder(opts.zOrder or 999)
+	return true
+end
+
+function Image:setLayout(opts)
+	local slot = liveSlot(self)
+	if slot == nil then return end
+	if setSlotLayout(slot, opts) then
+		slot:SetSize(self.drawSize)
+	end
+end
+
+function Image:addToWidget(widget, opts)
+	widget = resolveHostWidget(widget)
+	if widget == nil or widget.WidgetTree == nil then return false end
+	local panel = widget.WidgetTree.RootWidget
+	if panel == nil or panel.AddChildToCanvas == nil then return false end
+	if self.image == nil then
+		self.image = uevrUtils.spawn_object("Class /Script/UMG.Image", widget.WidgetTree)
+		if self.image == nil then return false end
+		self.imageName = self.image:get_full_name()
+		if self.texture ~= nil then
+			self.image:SetBrushFromTexture(self.texture, true)
+		end
+		setBrushSize(self.image, self.drawSize)
+		if self.color ~= nil then
+			self.image:SetColorAndOpacity(linearColorFromHex(self.color))
+		end
+		if self.renderScale ~= nil then
+			self.image:SetRenderScale(uevrUtils.vector2D(self.renderScale, self.renderScale))
+		end
+		if self.hidden or (self.texture == nil and self.color == nil) then
+			self.image:SetVisibility(1) -- Collapsed until shown and given a texture or color
+		end
+		self.slot = panel:AddChildToCanvas(self.image)
+		self.slotName = self.slot ~= nil and self.slot:get_full_name() or nil
+	end
+	if opts ~= nil and opts.X ~= nil then
+		opts = { position = opts }
+	end
+	self:setLayout(opts or { position = uevrUtils.vector2D(50, 50) })
+	return true
+end
+
+function Image:setPosition(position2D)
+	self:setLayout({ position = position2D })
+end
+
+function Image:remove()
+	local widget = liveImage(self)
+	if widget ~= nil and widget.RemoveFromParent ~= nil then
+		widget:RemoveFromParent()
+	end
+	self.image = nil
+	self.imageName = nil
+	self.slot = nil
+	self.slotName = nil
+	self.texture = nil
+end
+
+M.Image = Image
+
+local Text = {}
+Text.__index = Text
+Text.createdTexts = {}
+Text.ALIGN = Image.ALIGN
+function Text.new(text)
+	local self = setmetatable({}, Text)
+	self.text = text or ""
+	self.textBlock = nil
+	self.slot = nil
+	table.insert(Text.createdTexts, self)
+	return self
+end
+function Text.destroyAll()
+	for i = 1, #Text.createdTexts do
+		local inst = Text.createdTexts[i]
+		if inst ~= nil and inst.remove ~= nil then
+			inst:remove()
+		end
+	end
+	Text.createdTexts = {}
+end
+
+-- Native UEVR Lua cannot marshal FText, so SetText goes through the plugin
+function Text:setText(text)
+	self.text = text or ""
+	if isSameLiveObject(self.textBlock, self.textBlockName) then
+		plugin.executeFunction(self.textBlock, "SetText", self.text)
+	end
+end
+
+-- hex is "#RRGGBB" or "#RRGGBBAA"
+function Text:setColor(hex)
+	self.color = hex
+	if self.textBlock == nil or type(hex) ~= "string" then return end
+	local color = self.textBlock.ColorAndOpacity
+	color.SpecifiedColor = linearColorFromHex(hex)
+	self.textBlock:SetColorAndOpacity(color)
+end
+
+-- Font and Size FName casing varies between game sessions
+local function applyFont(text)
+	if text.textBlock == nil or (text.fontSize == nil and text.fontPath == nil and text.typeface == nil) then return end
+	local font = text.textBlock.Font or text.textBlock.font
+	if text.fontSize ~= nil then
+		if font.Size ~= nil then font.Size = text.fontSize else font.size = text.fontSize end
+	end
+	if text.fontPath ~= nil then
+		local fontObject = uevrUtils.getLoadedAsset(text.fontPath)
+		if fontObject ~= nil then font.FontObject = fontObject end
+	end
+	if text.typeface ~= nil then
+		font.TypefaceFontName = uevrUtils.fname_from_string(text.typeface)
+	end
+	text.textBlock:SetFont(font)
+end
+
+function Text:setFontSize(size)
+	self.fontSize = size
+	applyFont(self)
+end
+
+-- fontPath is a font asset path e.g. "/Engine/EngineFonts/Roboto.Roboto", typeface is optional e.g. "Regular", "Bold", "Italic"
+function Text:setFont(fontPath, typeface)
+	self.fontPath = fontPath
+	self.typeface = typeface
+	applyFont(self)
+end
+
+function Text:setLayout(opts)
+	if self.slot == nil then return end
+	if setSlotLayout(self.slot, opts) then
+		self.slot:SetAutoSize(true)
+	end
+end
+
+function Text:addToWidget(widget, opts)
+	widget = resolveHostWidget(widget)
+	if widget == nil or widget.WidgetTree == nil then return false end
+	local panel = widget.WidgetTree.RootWidget
+	if panel == nil or panel.AddChildToCanvas == nil then return false end
+	if self.textBlock == nil then
+		self.textBlock = uevrUtils.spawn_object("Class /Script/UMG.TextBlock", widget.WidgetTree)
+		if self.textBlock == nil then return false end
+		self.textBlockName = self.textBlock:get_full_name()
+		self.slot = panel:AddChildToCanvas(self.textBlock)
+		self:setText(self.text)
+		if self.color ~= nil then self:setColor(self.color) end
+		applyFont(self)
+		if self.hidden then self.textBlock:SetVisibility(1) end -- Collapsed
+	end
+	if opts ~= nil and opts.X ~= nil then
+		opts = { position = opts }
+	end
+	self:setLayout(opts or { position = uevrUtils.vector2D(50, 50) })
+	return true
+end
+
+function Text:setPosition(position2D)
+	self:setLayout({ position = position2D })
+end
+
+function Text:remove()
+	if uevrUtils.getValid(self.textBlock) ~= nil and self.textBlock.RemoveFromParent ~= nil then
+		self.textBlock:RemoveFromParent()
+	end
+	self.textBlock = nil
+	self.textBlockName = nil
+	self.slot = nil
+end
+
+function Text:setVisible(visible)
+	self.hidden = visible == false
+	if self.textBlock ~= nil then
+		self.textBlock:SetVisibility(self.hidden and 1 or 0) -- Collapsed or Visible
+	end
+end
+
+-- Lays out the text block first so the size matches the current text and font
+function Text:getDesiredSize()
+	if self.textBlock == nil then return nil end
+	if self.textBlock.ForceLayoutPrepass ~= nil then
+		self.textBlock:ForceLayoutPrepass()
+	end
+	return self.textBlock:GetDesiredSize()
+end
+
+M.Text = Text
+
+-----------------------------------------------------------------
+-- Inspiration and portions of the following code courtesy of LukasBlaster
+local hostWidgetClassName = nil
+-- UUserWidget is abstract and Lua cannot define new widget classes, so borrow a loaded Widget Blueprint class.
+-- Direct UserWidget children with no ubergraph have no native or Blueprint logic to run against the replaced tree.
+local function getGenericUserWidgetClassName()
+	if hostWidgetClassName ~= nil then return hostWidgetClassName end
+	local userWidgetName = "Class /Script/UMG.UserWidget"
+	local blueprintClass = uevrUtils.get_class("Class /Script/UMG.WidgetBlueprintGeneratedClass")
+	-- Including defaults yields a CDO for every loaded widget class, live or not
+	for _, widget in pairs(uevrUtils.find_all_instances(userWidgetName, true) or {}) do
+		local cls = widget:get_class()
+		local super = cls:get_super_struct()
+        --check that the widget we are trying to hijack does not aleady have blueprint functions or c++ functions
+        --that might cause unexpected behavior. If no widgets are found using this restriction for some reason this check could be relaxed
+		--native classes have no UberGraphFunction field at all, so require a Blueprint class
+		if super ~= nil and super:get_full_name() == userWidgetName and cls:is_a(blueprintClass) and cls.UberGraphFunction == nil then
+			hostWidgetClassName = cls:get_full_name()
+			M.print("Using host widget class " .. hostWidgetClassName)
+			return hostWidgetClassName
+		end
+	end
+	M.print("No host widget class found", LogLevel.Warning)
+end
+
+-- Creates an empty host UserWidget. The host's original tree is replaced with a fresh CanvasPanel root
+function M.createHostWidget()
+	local className = getGenericUserWidgetClassName()
+	if className == nil then return nil end
+	local hostWidget = uevrUtils.getValid(uevrUtils.createWidget(className))
+	if hostWidget == nil then return nil end
+	hostWidget.WidgetTree.RootWidget = uevrUtils.spawn_object("Class /Script/UMG.CanvasPanel", hostWidget.WidgetTree)
+	return hostWidget
+end
+
+-- Creates a host UserWidget containing a centered Image
+function M.createImageWidget(imageSize)
+	local hostWidget = M.createHostWidget()
+	if hostWidget == nil then return nil end
+	local image = Image.new(imageSize)
+	image:addToWidget(hostWidget, { align = Image.ALIGN.CENTER })
+	return hostWidget, image
+end
+-----------------------------------------------------------------
+
+-- libs/ui is loaded only when ignoreInUI is used, so modules that never ask for it do not load it
+local ui = nil
+
+-- A tracked host widget. The full name is kept so a freed widget whose address was reused is not used
+function UserWidget.new(opts)
+	local widget = M.createHostWidget()
+	if widget == nil then return nil end
+	opts = opts or {}
+	local self = setmetatable({ widget = widget, widgetName = widget:get_full_name() }, UserWidget)
+	if opts.visibility ~= nil then widget:SetVisibility(opts.visibility) end
+	if opts.zOrder ~= nil then widget:AddToViewport(opts.zOrder) end
+	if opts.ignoreInUI == true then
+		if ui == nil then ui = require('libs/ui') end
+		ui.ignoreWidget(widget)
+		self.ignored = true
+	end
+	table.insert(UserWidget.createdWidgets, self)
+	return self
+end
+
+function UserWidget:getWidget()
+	return isSameLiveObject(self.widget, self.widgetName) and self.widget or nil
+end
+
+function UserWidget:isLive()
+	return self:getWidget() ~= nil
+end
+
+function UserWidget:remove()
+	if self.widget == nil then return end
+	-- unignoreWidget only uses the address, so it is safe on a freed widget
+	if self.ignored and ui ~= nil then ui.unignoreWidget(self.widget) end
+	local widget = self:getWidget()
+	if widget ~= nil and widget.RemoveFromParent ~= nil then widget:RemoveFromParent() end
+	self.widget = nil
+	self.widgetName = nil
+	self.ignored = false
+end
+
+function UserWidget.destroyAll()
+	for i = 1, #UserWidget.createdWidgets do
+		UserWidget.createdWidgets[i]:remove()
+	end
+	UserWidget.createdWidgets = {}
+end
+
+M.UserWidget = UserWidget
+
+function M.destroyAll()
+	-- Children before the widgets that host them
+	Image.destroyAll()
+	Text.destroyAll()
+	UserWidget.destroyAll()
+	hostWidgetClassName = nil
+end
+
+uevrUtils.registerPreLevelChangeCallback(function()
+	M.destroyAll()
+end)
+
+uevr.params.sdk.callbacks.on_script_reset(function()
+	M.destroyAll()
+end)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 local function normalizeWidgetName(widgetName)
     if widgetName == nil then return nil end
@@ -559,6 +1314,47 @@ function M.dumpWidgetEditableFields(userWidget)
     M.print("Dumped widget editable fields tree to " .. parametersFileName .. ".json", LogLevel.Info)
     return parameters
 end
+
+-- Nested timings are inclusive. Toggle and report with uevrUtils.profiler.
+setSlotLayout = uevrUtils.profiler:wrap("Widget: set slot layout", setSlotLayout)
+applyFont = uevrUtils.profiler:wrap("Widget: apply font", applyFont)
+getGenericUserWidgetClassName = uevrUtils.profiler:wrap("Widget: find host class", getGenericUserWidgetClassName)
+traverseWidgetDescendants = uevrUtils.profiler:wrap("Widget: traverse descendants", traverseWidgetDescendants)
+saveParameters = uevrUtils.profiler:wrap("Widget: save parameters", saveParameters)
+
+Image.new = uevrUtils.profiler:wrap("Widget: new image", Image.new)
+Image.destroyAll = uevrUtils.profiler:wrap("Widget: destroy images", Image.destroyAll)
+Image.setTexture = uevrUtils.profiler:wrap("Widget: set texture", Image.setTexture)
+Image.setLayout = uevrUtils.profiler:wrap("Widget: set image layout", Image.setLayout)
+Image.addToWidget = uevrUtils.profiler:wrap("Widget: add image", Image.addToWidget)
+Image.remove = uevrUtils.profiler:wrap("Widget: remove image", Image.remove)
+M.loadTexture = uevrUtils.profiler:wrap("Widget: load texture", M.loadTexture)
+Image.setTextureObject = uevrUtils.profiler:wrap("Widget: set texture object", Image.setTextureObject)
+Image.setVisible = uevrUtils.profiler:wrap("Widget: set image visibility", Image.setVisible)
+Image.setColor = uevrUtils.profiler:wrap("Widget: set image color", Image.setColor)
+Image.setSize = uevrUtils.profiler:wrap("Widget: set image size", Image.setSize)
+Image.setRenderScale = uevrUtils.profiler:wrap("Widget: set image render scale", Image.setRenderScale)
+
+Text.new = uevrUtils.profiler:wrap("Widget: new text", Text.new)
+Text.destroyAll = uevrUtils.profiler:wrap("Widget: destroy texts", Text.destroyAll)
+Text.setText = uevrUtils.profiler:wrap("Widget: set text", Text.setText)
+Text.setColor = uevrUtils.profiler:wrap("Widget: set text color", Text.setColor)
+Text.setFontSize = uevrUtils.profiler:wrap("Widget: set font size", Text.setFontSize)
+Text.setFont = uevrUtils.profiler:wrap("Widget: set font", Text.setFont)
+Text.setLayout = uevrUtils.profiler:wrap("Widget: set text layout", Text.setLayout)
+Text.addToWidget = uevrUtils.profiler:wrap("Widget: add text", Text.addToWidget)
+Text.remove = uevrUtils.profiler:wrap("Widget: remove text", Text.remove)
+Text.setVisible = uevrUtils.profiler:wrap("Widget: set text visibility", Text.setVisible)
+Text.getDesiredSize = uevrUtils.profiler:wrap("Widget: get text size", Text.getDesiredSize)
+
+M.createHostWidget = uevrUtils.profiler:wrap("Widget: create host", M.createHostWidget)
+M.createImageWidget = uevrUtils.profiler:wrap("Widget: create image widget", M.createImageWidget)
+M.destroyAll = uevrUtils.profiler:wrap("Widget: destroy all", M.destroyAll)
+M.findWidget = uevrUtils.profiler:wrap("Widget: find widget", M.findWidget)
+M.getWidgetFromName = uevrUtils.profiler:wrap("Widget: get widget from name", M.getWidgetFromName)
+M.logWidgetDescendants = uevrUtils.profiler:wrap("Widget: log descendants", M.logWidgetDescendants)
+M.getEditableFields = uevrUtils.profiler:wrap("Widget: get editable fields", M.getEditableFields)
+M.dumpWidgetEditableFields = uevrUtils.profiler:wrap("Widget: dump editable fields", M.dumpWidgetEditableFields)
 
 return M
 

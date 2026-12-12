@@ -13,22 +13,36 @@ local ui = require('libs/ui')
 local remap = require('libs/remap')
 local ik = require('libs/ik')
 local mathLib = require('libs/core/math_lib')
-local handsAnimation = require('libs/hands_animation')
 local gestures = require('libs/gestures')
 local collision = require('libs/collision')
 local plugin = require('libs/core/plugin')
+local grip = require('libs/grip')
+local grabbable = require('libs/grabbable')
+local mouse = require('libs/mouse')
+local interactions = require('helpers/interactions')
+local mechanisms = require('libs/mechanisms')
+-- Physical Driving 2: the TadPole's yoke as a libs/mechanisms Steering entry (its game side: helpers/tadpole)
+local tadpole = require('helpers/tadpole')
+local GRIP_PRIORITY = require('helpers/grip_priority')
+local vrCursor = require('helpers/vr_cursor')
+
+local tutorial = require('libs/tutorial')
+local t = tutorial.new({ imageSize = 1300, openKey = "F4" })
+t:forceInteractionAtStartup(true)
+t:showOnce()          
+
 --local debugModule = require("libs/uevr_debug")
 
-uevrUtils.setLogLevel(LogLevel.Debug)
+--uevrUtils.setLogLevel(LogLevel.Debug)
 --attachments.setLogLevel(LogLevel.Debug)
 --animation.setLogLevel(LogLevel.Debug)
 
-uevrUtils.setDeveloperMode(true)
---hands.enableConfigurationTool()
+-- uevrUtils.setDeveloperMode(true)
+-- hands.enableConfigurationTool()
 -- uevrUtils.profiler:toggle(true)
--- register_key_bind("F4", function()
---     print("F4 pressed")
---     uevrUtils.profiler:report()
+-- register_key_bind("F1", function()
+--     print("F1 pressed")
+--     uevrUtils.profiler:report("alpha")
 -- end)
 
 ui.init()
@@ -42,7 +56,9 @@ remap.init()
 input.init()
 ik.init()
 collision.init()
+grabbable.init()
 hands.setAutoCreateHands(false)
+mechanisms.setGameAdapter(tadpole.getGameAdapter())
 
 USN2Statics = uevrUtils.find_default_instance("Class /Script/Subnautica2.SN2Statics")
 
@@ -58,7 +74,8 @@ local HandsType = {
 	-- IKArms = 3,
 }
 
-local versionTxt = "v1.0.3"
+-- Fix for hidden arms
+local versionTxt = "v1.1.0"
 local title = "Subnautica 2, First Person Mod " .. versionTxt
 local configDefinition = {
 	{
@@ -84,6 +101,12 @@ local configDefinition = {
                     selections = {"Forearms", "IK Arms"},
                     initialValue = 1,
                 },
+				{
+					widgetType = "checkbox",
+					id = "use_controller_mouse",
+					label = "Controller Based Mouse Movement in Menus",
+					initialValue = true
+				},
                 -- {
 				-- 	widgetType = "checkbox",
 				-- 	id = "enable_fog",
@@ -112,37 +135,21 @@ local configDefinition = {
             	{ widgetType = "end_rect", additionalSize = 12, rounding = 5 }, { widgetType = "unindent", width = 20 },
 				{ widgetType = "new_line" },
 				{ widgetType = "end_group", },
-                {
+				{
 					widgetType = "checkbox",
-					id = "physical_driving",
+					id = "physical_driving_2",
 					label = "Physical Driving",
 					initialValue = false
 				},
 				{ widgetType = "indent", width = 20 },
 				{
 					widgetType = "text",
-					id = "physical_driving_info",
+					id = "physical_driving_2_info",
 					wrapped = true,
 					hidden = true,
-					label = "   When in the TadPole, momentarily grip with both hands to grab the steering wheel",
+					label = "   In the TadPole, grip a yoke handle to take hold (one hand or both) and hold the grip. Roll the yoke to turn, tilt it to pitch.",
 				},
 				{ widgetType = "unindent", width = 20 },
-			    -- {
-                --     widgetType = "drag_float3",
-                --     id = "tadpole_right_hand_rotation_offset",
-                --     label = "TadPole Right Hand Rotation Offset",
-                --     speed = 0.5,
-                --     range = {-360, 360},
-                --     initialValue = {0,0,0}
-                -- },
-			    -- {
-                --     widgetType = "drag_float3",
-                --     id = "tadpole_right_hand_location_offset",
-                --     label = "TadPole Right Hand Location Offset",
-                --     speed = 0.1,
-                --     range = {-1000, 1000},
-                --     initialValue = {0,0,0}
-                -- },
  			{ widgetType = "end_rect", additionalSize = 12, rounding = 5 }, { widgetType = "unindent", width = 20 },
 			{ widgetType = "new_line" },
 			{ widgetType = "indent", width = 20 }, { widgetType = "text", label = "UI" }, { widgetType = "begin_rect", },
@@ -180,6 +187,20 @@ local configDefinition = {
 				initialOpen = false,
 				label = "Advanced"
 			},
+				{
+					widgetType = "checkbox",
+					id = "leviathans_ignore_player",
+					label = "Leviathans Ignore Player",
+					initialValue = false
+				},
+				{ widgetType = "indent", width = 20 },
+				{
+					widgetType = "text",
+					id = "leviathans_ignore_player_info",
+					wrapped = true,
+					label = "Collector and Void leviathans will not target you or your TadPole. This uses the game's own Cheat.UnlimitedHealth tag, which other game systems may also respond to.",
+				},
+				{ widgetType = "unindent", width = 20 },
                 {
 					widgetType = "checkbox",
 					id = "disable_reflections",
@@ -236,44 +257,6 @@ local function cleanup()
     status = {}
 end
 
-
-local function getGrabItem(handed)
-	if status.grabItem ~= nil then
-		return status.grabItem[handed]
-	end
-	return nil
-end
-local function getGrabItemParent(handed)
-	local grabItem = getGrabItem(handed)
-	if grabItem ~= nil then
-		return uevrUtils.getValid(grabItem.parent)
-	end
-	return nil
-end
-local function getGrabItemComponent(handed)
-	local grabItem = getGrabItem(handed)
-	if grabItem ~= nil then
-		return uevrUtils.getValid(grabItem.component)
-	end
-	return nil
-end
-local function isGrabbingItem(handed)
-	return status.grabItem ~= nil and status.grabItem[handed] ~= nil and status.grabItem[handed].parent ~= nil
-end
-local function releaseGrabItem(handed)
-	if status.grabItem ~= nil then status.grabItem[handed] = nil end
-end
-
-local function isItemGrippedByOtherHand(handed, itemActor)
-	if itemActor == nil then return false end
-	local otherGrab = status.grabItem and status.grabItem[1 - handed]
-	if otherGrab == nil or otherGrab.parent == nil then return false end
-	local otherSource = uevrUtils.getValid(otherGrab.sourceActor)
-	local otherParent = uevrUtils.getValid(otherGrab.parent)
-	if otherSource ~= nil and otherSource == itemActor then return true end
-	if otherParent ~= nil and otherParent == itemActor then return true end
-	return false
-end
 
 local function regenerateHands(value)
     hands.setAutoCreateHands(value == HandsType.Forearms)
@@ -373,6 +356,139 @@ local function getWeaponMesh()
     return weaponMesh
 end
 
+-- IK solvers that end at each wrist (ik_parameters.json)
+local IK_RIGHT_ARM_SOLVER = "ef80f4a6-9402-43eb-95f7-006392f0b54d"
+local IK_LEFT_ARM_SOLVER = "9a1df719-d1ef-4990-8b4b-ace6269d476a"
+
+-- The Wakemaker is one skeletal mesh (SKM_Wakemaker) with a unit for each forearm: wakemaker_l/forearmGrip_l under lowerarm_l with
+-- grip_l (handle, trigger, battery_l and exhaust sockets) under Root, and the same with _r. In the game it copies the body's pose so
+-- each half follows its arm. Here that copy is off (disableCopyPoseDriver) and the mesh is a rigid ref pose on the right hand.
+-- Following the VR arms' pose instead (SetLeaderPoseComponent on the hand mesh) doesn't work: the hand meshes never pose grip_l and
+-- grip_r, so the handles stay at Root (measured 2026-12-11). So, as for two weapons in DI2_UEVR, the left hand gets its own copy of
+-- the mesh: the original shows only the right half and the copy only the left half (each hides the other half's bones on attach).
+-- The copy is a component of the Wakemaker actor, so it shares the original's attachment ID (BP_Wakemaker_C_SKM_Wakemaker) and its
+-- offsets, which reach the left hand through the left-hand offsets. Set that entry's Left Hand Mirror to Symmetric X: the halves
+-- mirror across the mesh's X axis, and the hand bones are mirrored the same way, so the left half lands as the mirror image of the
+-- right one.
+-- The left battery and exhaust effects sit on the original at left sockets. While the copy exists they are moved to it at the same
+-- socket, and they are put back before it is destroyed.
+local WAKEMAKER_LEFT_BONES = {"wakemaker_l", "forearmGrip_l", "grip_l"}
+local WAKEMAKER_RIGHT_BONES = {"wakemaker_r", "forearmGrip_r", "grip_r"}
+local WAKEMAKER_LEFT_SOCKETS = {battery_l = true, VFX_ExhaustL = true, VFX_ReverseExhaustL = true}
+local WAKEMAKER_BATTERY_SOCKET = "battery_l"
+-- source: the original mesh; mesh: its copy; moved: {component, socket} moved from source to the copy; childCount: source's
+-- child count at the last move, so the children are only scanned when it changes; failedAddress: source a copy couldn't be made for
+local wakemakerLeft = {source = nil, mesh = nil, moved = {}, childCount = nil, failedAddress = nil}
+
+local function hideBones(mesh, boneNames)
+	for _, boneName in ipairs(boneNames) do
+		mesh:HideBoneByName(uevrUtils.fname_from_string(boneName), 0)
+	end
+end
+
+local function isWakemakerLeftCopy(component)
+	local copy = wakemakerLeft.mesh
+	return component ~= nil and copy ~= nil and component:get_address() == copy:get_address()
+end
+
+-- Moves left-socket children (battery, and exhaust effects, which the game attaches again when it reuses them) from the original
+-- to the copy.
+local function moveWakemakerLeftChildren()
+	local source, copy = uevrUtils.getValid(wakemakerLeft.source), uevrUtils.getValid(wakemakerLeft.mesh)
+	if source == nil or copy == nil then return end
+	local childCount = source:GetNumChildrenComponents()
+	if childCount == wakemakerLeft.childCount then return end
+	local toMove = {}
+	for i = 0, (childCount or 0) - 1 do
+		local child = source:GetChildComponent(i)
+		if child ~= nil and child.AttachSocketName ~= nil and WAKEMAKER_LEFT_SOCKETS[child.AttachSocketName:to_string()] == true then
+			table.insert(toMove, child)
+		end
+	end
+	for _, child in ipairs(toMove) do
+		local socket = child.AttachSocketName
+		child:K2_AttachTo(copy, socket, 0, false)
+		-- The original hides its left battery along with its left half (attachment initialized callback)
+		if socket:to_string() == WAKEMAKER_BATTERY_SOCKET then child:SetHiddenInGame(false) end
+		table.insert(wakemakerLeft.moved, {component = child, socket = socket})
+	end
+	wakemakerLeft.childCount = source:GetNumChildrenComponents()
+end
+
+local function restoreWakemakerLeftChildren()
+	local source, copy = uevrUtils.getValid(wakemakerLeft.source), uevrUtils.getValid(wakemakerLeft.mesh)
+	if source ~= nil and copy ~= nil then
+		for _, moved in ipairs(wakemakerLeft.moved) do
+			local child = uevrUtils.getValid(moved.component)
+			local parent = child ~= nil and child.AttachParent or nil
+			if child ~= nil and parent ~= nil and parent:get_address() == copy:get_address() then
+				child:K2_AttachTo(source, moved.socket, 0, false)
+				if moved.socket:to_string() == WAKEMAKER_BATTERY_SOCKET then child:SetHiddenInGame(true) end
+			end
+		end
+	end
+	wakemakerLeft.moved = {}
+end
+
+local function destroyWakemakerLeft()
+	restoreWakemakerLeftChildren()
+	if uevrUtils.getValid(wakemakerLeft.mesh) ~= nil then
+		uevrUtils.destroyComponent(wakemakerLeft.mesh, false, false)
+	end
+	wakemakerLeft.source, wakemakerLeft.mesh, wakemakerLeft.childCount = nil, nil, nil
+end
+
+-- The game can swap the original's materials (e.g. energy state); keep the copy's the same.
+local function syncWakemakerLeftMaterials(source, copy)
+	for i = 0, source:GetNumMaterials() - 1 do
+		local material = source:GetMaterial(i)
+		local current = copy:GetMaterial(i)
+		if material ~= nil and (current == nil or current:get_address() ~= material:get_address()) then
+			copy:SetMaterial(i, material)
+		end
+	end
+end
+
+-- The left-hand copy for the equipped tool's mesh, made when the Wakemaker is drawn and destroyed when it isn't held. nil otherwise.
+local function getWakemakerLeft(weaponMesh)
+	local isWakemaker = weaponMesh ~= nil and weaponMesh.SkeletalMesh ~= nil and string.find(weaponMesh:get_full_name(), "BP_Wakemaker", 1, true) ~= nil
+	if not isWakemaker then
+		if wakemakerLeft.source ~= nil then destroyWakemakerLeft() end
+		return nil
+	end
+	local address = weaponMesh:get_address()
+	local copy = uevrUtils.getValid(wakemakerLeft.mesh)
+	if copy ~= nil and wakemakerLeft.source ~= nil and wakemakerLeft.source:get_address() == address then
+		syncWakemakerLeftMaterials(weaponMesh, copy)
+		return copy
+	end
+	destroyWakemakerLeft()
+	if wakemakerLeft.failedAddress == address then return nil end
+	copy = uevrUtils.createSkeletalMeshComponent(weaponMesh.SkeletalMesh, {parent = weaponMesh:GetOwner()})
+	if copy == nil then
+		wakemakerLeft.failedAddress = address
+		uevr.params.functions.log_warn("[SN2] Could not create the Wakemaker's left-hand mesh")
+		return nil
+	end
+	uevrUtils.copyMaterials(weaponMesh, copy)
+	copy:SetCastShadow(weaponMesh.CastShadow)
+	wakemakerLeft.source, wakemakerLeft.mesh, wakemakerLeft.failedAddress = weaponMesh, copy, nil
+	return copy
+end
+
+-- Each tick while the copy exists: follow the original's visibility (the game hides the tool, e.g. on holster) and take its left
+-- children when new ones are attached.
+uevr.sdk.callbacks.on_pre_engine_tick(function()
+	if wakemakerLeft.mesh == nil then return end
+	local source, copy = uevrUtils.getValid(wakemakerLeft.source), uevrUtils.getValid(wakemakerLeft.mesh)
+	if source == nil or copy == nil then return end
+	local visible = source:IsVisible()
+	if copy:IsVisible() ~= visible then copy:SetVisibility(visible, false) end
+	local hidden = source.bHiddenInGame
+	if copy.bHiddenInGame ~= hidden then copy:SetHiddenInGame(hidden, false) end
+	moveWakemakerLeftChildren()
+end)
+
 local defaultAttachOptions = {
 	detachFromOriginOnGrip = false,
 	maintainWorldPositionOnDetachFromOrigin = true,
@@ -407,40 +523,50 @@ end
 
 attachments.registerOnGripUpdateCallback(function()
     local weaponMesh = getWeaponMesh()
-	if weaponMesh == nil and isGrabbingItem(Handed.Right) then
-		weaponMesh = getGrabItemComponent(Handed.Right)
-	end
 
 	if weaponMesh ~= status.currentWeapon then
 		status.currentWeapon = weaponMesh
 
 		--unlock wrist if no weapon is equipped
 		if weaponMesh == nil then
-			ik.lockWristAxis("ef80f4a6-9402-43eb-95f7-006392f0b54d", false, false, false)
+			ik.lockWristAxis(IK_RIGHT_ARM_SOLVER, false, false, false)
+			ik.lockWristAxis(IK_LEFT_ARM_SOLVER, false, false, false)
 		end
 	end
 
 	local rightHandComponent, leftHandComponent = getHandComponents()
+	-- Made or destroyed here, every grip update, as the equipped tool changes
+	local wakemakerLeftMesh = getWakemakerLeft(weaponMesh)
 
    --local weaponAttachSocket =  "hand_r" --"ToolSocket" --"hand_rSocket" --"RightItemSocket" --"middle_03_r"
-	local leftItemMesh = getGrabItemComponent(Handed.Left)
-	return rightHandComponent and weaponMesh, rightHandComponent, "hand_r", leftItemMesh, leftItemMesh and leftHandComponent, "hand_l", defaultAttachOptions
+	-- Held items (helpers/interactions) are attached by libs/grabbable's own grip callback, below this one, on these hand meshes and
+	-- sockets. A tool drawn into the right hand takes it, and the item held there is dropped. The left hand holds items, except while
+	-- the Wakemaker is drawn: its left half (wakemakerLeftMesh) takes that hand.
+	local rightAttachment = rightHandComponent and weaponMesh
+	local leftAttachment = rightAttachment ~= nil and leftHandComponent ~= nil and wakemakerLeftMesh or nil
+	return rightAttachment, rightHandComponent, "hand_r", leftAttachment, leftHandComponent, "hand_l", defaultAttachOptions, defaultAttachOptions
 end)
 
 attachments.registerAttachmentInitializedCallback(function(attachment)
 	--print("Attachment initialized callback for attachment", attachment:get_full_name())
 	disableCopyPoseDriver(attachment)
+	-- The left-hand copy is a component of the Wakemaker actor, so its name matches too
+	local isWakemakerLeft = isWakemakerLeftCopy(attachment)
 	local isWavemaker = string.find(attachment:get_full_name(), "BP_Wakemaker") ~= nil
 	if isWavemaker and uevrUtils.getValid(attachment) ~= nil and attachment.HideBoneByName ~= nil then
-		attachment:HideBoneByName(uevrUtils.fname_from_string("wakemaker_l"), 0)
-		attachment:HideBoneByName(uevrUtils.fname_from_string("forearmGrip_l"), 0)
-		attachment:HideBoneByName(uevrUtils.fname_from_string("grip_l"), 0)
-		local batteryChild = uevrUtils.getChildComponent(attachment, "ToolBatteryMesh_Left")
-		if batteryChild ~= nil then
-			batteryChild:SetHiddenInGame(true)
+		-- Each mesh shows one half: the original the right one, the left-hand copy the left one
+		hideBones(attachment, isWakemakerLeft and WAKEMAKER_RIGHT_BONES or WAKEMAKER_LEFT_BONES)
+		if not isWakemakerLeft then
+			-- Shown again when it is moved to the left-hand copy (moveWakemakerLeftChildren)
+			local batteryChild = uevrUtils.getChildComponent(attachment, "ToolBatteryMesh_Left")
+			if batteryChild ~= nil then
+				batteryChild:SetHiddenInGame(true)
+			end
 		end
 	end
-	ik.lockWristAxis("ef80f4a6-9402-43eb-95f7-006392f0b54d", isWavemaker, isWavemaker, false)
+	-- Each half is mounted on a forearm, so both wrists are locked while it is held
+	ik.lockWristAxis(IK_RIGHT_ARM_SOLVER, isWavemaker, isWavemaker, false)
+	ik.lockWristAxis(IK_LEFT_ARM_SOLVER, isWavemaker, isWavemaker, false)
 
 end)
 
@@ -454,9 +580,11 @@ attachments.registerAttachmentChangeCallback(function(id, gripHand, attachment)
 	if attachment ~= nil and string.find(attachment:get_full_name(), "SurvivalMultiTool", 1, true) then
 		--print("Enabling right hand tool collision")
 		collision.disableCollisionByLabel("Right Hand Tool", false)
+		status.isMultiToolHeld = true
 	else
 		--print("Disabling right hand tool collision")
 		collision.disableCollisionByLabel("Right Hand Tool", true)
+		status.isMultiToolHeld = false
 	end
 	if status.currentAttachment == nil then status.currentAttachment = {} end
 	status.currentAttachment[gripHand] = attachment
@@ -476,7 +604,9 @@ local function setBodyOffsets()
 					offset.Z = -offset.Z
 					for blueprintIndex, blueprintItem in ipairs(blueprintItems) do
 						local className = blueprintItem:get_class()
-						if blueprintItem:is_a(uevrUtils.get_class("Class /Script/Engine.SkeletalMeshComponent")) then
+						-- Not the Wakemaker's left-hand copy: added to the tool at runtime, it can be listed here, and its location is
+						-- its grip offset on the hand
+						if blueprintItem:is_a(uevrUtils.get_class("Class /Script/Engine.SkeletalMeshComponent")) and not isWakemakerLeftCopy(blueprintItem) then
 							--print("Found a skeletal mesh component in equipped items, applying body offset", offset.X, offset.Y, offset.Z)
 							blueprintItem.RelativeLocation = offset
 						end
@@ -513,7 +643,7 @@ function on_level_change(level)
 
 	hideLowHealthBackground()
 	collision.disableCollisionByLabel("Right Hand Tool", true)
-	input.setAimRotationOffset({-17,0,0})
+	input.setAimRotationOffset({-18,-20,0})
 
 end
 
@@ -558,6 +688,40 @@ end
 
 setInterval(5000, setBodyOffsets)
 setInterval(5000, hideScubaMask)
+
+-- "Leviathans Ignore Player" option. The Collector and Void leviathan archetypes' target filters (UtilityTargets in
+-- DA_CollectorLeviathan*Archetype and DA_VoidLeviathan*Archetype) skip any target carrying the game's Cheat.UnlimitedHealth
+-- gameplay tag, so add it as a loose tag to the character and, when piloting, to the TadPole, which the Collector also hunts.
+-- Deep Wing and Elusive leviathans have no such filter, but their player targets are follow/flee ones, not attacks.
+-- Loose tags are not saved and a respawned pawn has a new ability system component, so the check repeats.
+local LEVIATHAN_IGNORE_TAG = "Cheat.UnlimitedHealth"
+local leviathanTaggedASCs = {} -- address -> ability system component this script added the tag to
+
+local function addLeviathanIgnoreTag(actor)
+	local asc = uevrUtils.getValid(actor, {"UWEAbilitySystemComponent"})
+	if asc ~= nil and asc:GetGameplayTagCount(uevrUtils.tagFromString(LEVIATHAN_IGNORE_TAG)) == 0 then
+		asc:BP_AddLooseGameplayTag(uevrUtils.tagFromString(LEVIATHAN_IGNORE_TAG), 1)
+		leviathanTaggedASCs[asc:get_address()] = asc
+	end
+end
+
+local function updateLeviathanIgnoreTag()
+	if configui.getValue("leviathans_ignore_player") == true then
+		if pawn == nil then return end
+		if pawn.BPC_PowerCell ~= nil then
+			addLeviathanIgnoreTag(pawn.Pilot)
+		end
+		addLeviathanIgnoreTag(pawn)
+	else
+		for address, asc in pairs(leviathanTaggedASCs) do
+			if uevrUtils.getValid(asc) ~= nil then
+				asc:BP_RemoveLooseGameplayTag(uevrUtils.tagFromString(LEVIATHAN_IGNORE_TAG), 1)
+			end
+			leviathanTaggedASCs[address] = nil
+		end
+	end
+end
+setInterval(1000, updateLeviathanIgnoreTag)
 
 local screenWidgets = {}
 setInterval(1000, function()
@@ -610,57 +774,6 @@ setInterval(1000, function()
 	screenWidgets = currentWidgets
 end)
 
-local function updateVehicleOrientation()
-	if status.physicalDriving ~= nil and status.physicalDriving.isGrippingWheel then
-		local pc = uevr.api:get_player_controller(0)
-		if pc ~= nil and pc.ControlRotation ~= nil then
-			if status.vehiclePitch == nil then
-				status.vehiclePitch = pc.ControlRotation.Pitch
-				status.vehicleYaw = pc.ControlRotation.Yaw
-			end
-			local leftRotation = controllers.getControllerRotation(Handed.Left)
-			local rightRotation = controllers.getControllerRotation(Handed.Right)
-			local averagePitch = nil
-			local averageRoll = nil
-
-			if leftRotation ~= nil and rightRotation ~= nil then
-				averagePitch = ((leftRotation.Pitch or 0) + (rightRotation.Pitch or 0)) * 0.5
-				averageRoll = ((leftRotation.Roll or 0) + (rightRotation.Roll or 0)) * 0.5
-			elseif rightRotation ~= nil then
-				averagePitch = rightRotation.Pitch
-				averageRoll = rightRotation.Roll
-			elseif leftRotation ~= nil then
-				averagePitch = leftRotation.Pitch
-				averageRoll = leftRotation.Roll
-			end
-
-			if averagePitch ~= nil and averageRoll ~= nil then
-				status.vehiclePitch = averagePitch - 15
-				status.vehicleYaw = mathLib.normalizeDeg180(status.vehicleYaw + (averageRoll * 0.03))
-				status.physicalDriving.pitchDelta = mathLib.normalizeDeg180(status.vehiclePitch - (pc.ControlRotation.Pitch or status.vehiclePitch))
-				status.physicalDriving.yawDelta = mathLib.normalizeDeg180(status.vehicleYaw - (pc.ControlRotation.Yaw or status.vehicleYaw))
-			else
-				status.physicalDriving.pitchDelta = 0
-				status.physicalDriving.yawDelta = 0
-			end
-		end
-	end
-end
-
-local function releaseVehicle()
-	print("Releasing vehicle, resetting orientation and detaching accessories")
-	status.vehiclePitch = nil
-	status.vehicleYaw = nil
-	if status.physicalDriving ~= nil then
-		status.physicalDriving.pitchDelta = 0
-		status.physicalDriving.yawDelta = 0
-	end
-	uevrUtils.executeUEVRCallbacks("on_accessory_detach", Handed.Right)
-	uevrUtils.executeUEVRCallbacks("on_accessory_detach", Handed.Left)
-	handsAnimation.setHoldingAttachment(Handed.Right, nil)
-	handsAnimation.setHoldingAttachment(Handed.Left, nil)
-end
-
 local function setOverlayScale()
     local widget = uevrUtils.find_first_instance("WidgetBlueprintGeneratedClass /Game/Blueprints/UI/WBP_MainScreen.WBP_MainScreen_C", false)
     if widget ~= nil then
@@ -672,30 +785,149 @@ local function setOverlayScale()
 end
 
 
-uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
+-- Holster gesture (input callback below): puts the tool in the right hand away with the toolbar's own holster, or, with nothing in
+-- hand, draws the tool last put away this way. A light buzz on the right hand confirms it, as in HL_UEVR and SHf_UEVR.
+local function toggleHolster()
+	local toolbar = uevrUtils.getValid(pawn, {"ToolbarComponent"})
+	local equipment = uevrUtils.getValid(pawn, {"EquippedItemsComponent"})
+	if toolbar == nil or equipment == nil then return end
+	if equipment:GetEquippedTool() ~= nil then
+		status.holsteredSlot = toolbar:GetEquippedSlot()
+		toolbar:HolsterCurrentSlot()
+		uevrUtils.triggerHapticVibration(Handed.Right, 0, 0.05, 1000, 0.3)
+	elseif status.holsteredSlot ~= nil and status.holsteredSlot >= 0 and toolbar:HasItemInSlot(status.holsteredSlot) then
+		toolbar:EquipFromSlot(status.holsteredSlot)
+		uevrUtils.triggerHapticVibration(Handed.Right, 0, 0.05, 1000, 0.3)
+		-- Attach the drawn tool now instead of leaving it off the hand until the grip-update timer.
+		attachments.forceGripUpdate()
+	end
+end
+
+-- The vehicle and the pawn, input and IK profiles that go with it. Run from uevr_utils' pre-engine tick, right after it updates
+-- `pawn` and before libs/input's own tick: switched any later, libs/input gets a tick with the TadPole as the pawn under the Default
+-- profile, and if it picks up its pawn then (after a level load, or its once-a-second pawn check) it writes the Default profile's
+-- bUseControllerRotationPitch/Yaw/Roll = false onto the TadPole, which then no longer turns with ControlRotation.
+-- The Frog: the TadPole with the Seafrog chassis attached (pawn.CurrentChassis is a BP_Seafrog_TadpoleChassis_C, measured
+-- 2026-12-09). It stays the "TadPole" vehicle but uses the "Frog" input and IK profiles; every other chassis, and none, keeps
+-- "TadPole".
+local FROG_CHASSIS_CLASS = "BP_Seafrog_TadpoleChassis_C"
+local function isFrog(vehicle)
+	local chassis = uevrUtils.getValid(vehicle, {"CurrentChassis"})
+	return chassis ~= nil and chassis:get_class():get_fname():to_string() == FROG_CHASSIS_CLASS
+end
+
+-- The Frog's arms follow the look pitch (ControlRotation.Pitch, copied into ABP_Tadpole_Seafrog's CameraPitch), which the
+-- camera manager clamps to ViewPitchMin/ViewPitchMax (-89.9/89.9 by default; measured 2026-12-10). In the Frog those limits are
+-- set to the Pitch Lower/Upper of the "Frog" Steering entry (Mechanisms Dev Config) so the arms stay within that range, and UEVR's
+-- Decoupled Pitch UI Adjust is turned off so the UI doesn't follow the arms' pitch. Both are set on entering the Frog and put back
+-- on leaving it (from the vehicle change below), and the limits are set again after a level load, which can bring a new camera
+-- manager. UI Adjust is set once on entry (libs/ui sets it too, for menus). Without a "Frog" entry the limits are left alone.
+-- The entry's own Pitch Upper/Lower can't limit the arms: Steering compares them with the actor's pitch, and the Frog stays level.
+local FROG_ENTRY_LABEL = "Frog"
+local frogView = {active = false, managerAddress = nil, pitchMin = nil, pitchMax = nil, uiAdjust = nil}
+
+local function getCameraManager()
+	local controller = uevrUtils.getValid(uevr.api:get_player_controller(0))
+	return controller ~= nil and uevrUtils.getValid(controller, {"PlayerCameraManager"}) or nil
+end
+
+-- The "Frog" entry's Pitch Lower and Upper as they apply to the TadPole's variation, or nil without that entry.
+local function getFrogPitchLimits()
+	local vehicle = uevrUtils.getValid(pawn)
+	local className = vehicle ~= nil and vehicle:get_class():get_full_name() or nil
+	for _, mechanism in ipairs(mechanisms.getMechanisms()) do
+		if mechanism:getLabel() == FROG_ENTRY_LABEL then
+			local settings = mechanism:getSettings(className)
+			local lower, upper = tonumber(settings.steerPitchLower), tonumber(settings.steerPitchUpper)
+			if lower ~= nil and upper ~= nil then return lower, upper end
+			return nil
+		end
+	end
+	return nil
+end
+
+-- Narrows the camera manager's pitch limits, keeping its own (once per camera manager) to put back.
+local function applyFrogPitchLimits()
+	local lower, upper = getFrogPitchLimits()
+	if lower == nil then return end
+	local manager = getCameraManager()
+	if manager == nil then return end
+	local address = manager:get_address()
+	if address ~= frogView.managerAddress then
+		frogView.managerAddress = address
+		frogView.pitchMin, frogView.pitchMax = manager.ViewPitchMin, manager.ViewPitchMax
+	end
+	manager.ViewPitchMin = lower
+	manager.ViewPitchMax = upper
+end
+
+local function setFrogView(inFrog)
+	if inFrog == frogView.active then return end
+	frogView.active = inFrog
+	if inFrog then
+		frogView.uiAdjust = uevrUtils.get_decoupled_pitch_adjust_ui()
+		uevrUtils.set_decoupled_pitch_adjust_ui(false)
+		applyFrogPitchLimits()
+		return
+	end
+	-- Put back on the same camera manager only (one from before a level load is gone).
+	local manager = getCameraManager()
+	if manager ~= nil and manager:get_address() == frogView.managerAddress and frogView.pitchMin ~= nil then
+		manager.ViewPitchMin = frogView.pitchMin
+		manager.ViewPitchMax = frogView.pitchMax
+	end
+	if frogView.uiAdjust ~= nil then uevrUtils.set_decoupled_pitch_adjust_ui(frogView.uiAdjust) end
+	frogView.managerAddress, frogView.pitchMin, frogView.pitchMax, frogView.uiAdjust = nil, nil, nil, nil
+end
+
+uevrUtils.registerLevelChangeCallback(function()
+	if frogView.active then applyFrogPitchLimits() end
+end)
+
+uevrUtils.registerPreEngineTickCallback(function(engine, delta)
 	if pawn == nil then return end
 
+	local vehicleProfile = "Default"
 	if pawn.BPC_PowerCell ~= nil then
 		status.currentPawn = pawn.Pilot
 		status.currentVehicle = "TadPole"
+		vehicleProfile = isFrog(pawn) and "Frog" or "TadPole"
 	else
 		status.currentPawn = pawn
 		status.currentVehicle = "Default"
 	end
-	if status.lastVehicle ~= status.currentVehicle then
-		status.physicalDriving = nil
-		releaseVehicle()
+	if status.lastVehicle ~= status.currentVehicle or status.lastVehicleProfile ~= vehicleProfile then
+		setFrogView(vehicleProfile == "Frog")
 
 		status.lastVehicle = status.currentVehicle
-		pawnModule.setCurrentProfileByLabel(pawn.BPC_PowerCell ~= nil and "TadPole" or "Default")
-		input.setCurrentProfileByLabel(pawn.BPC_PowerCell ~= nil and "TadPole" or "Default")
-		ik.setCurrentProfileByLabel(pawn.BPC_PowerCell ~= nil and "TadPole" or "Default")
+		status.lastVehicleProfile = vehicleProfile
+		pawnModule.setCurrentProfileByLabel(status.currentVehicle)
+		input.setCurrentProfileByLabel(vehicleProfile)
+		ik.setCurrentProfileByLabel(vehicleProfile)
 		ik.setPawn(status.currentPawn)
 		regenerateHands(configui.getValue("hands_type") or 1)
 		hideScubaMask()
-		if status.currentVehicle == "TadPole" then
-			uevr.params.vr.recenter_view()
-		end
+		-- if status.currentVehicle == "TadPole" then
+		-- 	uevr.params.vr.recenter_view()
+		-- end
+	end
+end)
+
+-- Hide the pawn body while attached to an adaptation node. nil means no opinion, so other callbacks and the
+-- profile setting apply the rest of the time. The pawn module polls this every 100 ms.
+pawnModule.registerIsPawnBodyHiddenCallback(function()
+	if status.isMovementLocked and status.touchingAdaptation then
+		return true, 10
+	end
+	return nil
+end)
+
+uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
+	if pawn == nil then return end
+
+	if status.holsterToggleRequested then
+		status.holsterToggleRequested = nil
+		toggleHolster()
 	end
 
 	--zero body rotation when in vehicle
@@ -712,15 +944,12 @@ uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
 		if status.currentVehicle == "Default" then
 			local inBioBed = pawn.AttachedToOwner ~= nil and string.find(pawn.AttachedToOwner:get_full_name(), "BioBed")
 			local holdingTadPole = pawn.AttachedToOwner ~= nil and string.find(pawn.AttachedToOwner:get_full_name(), "Tadpole")
-			local touchingAdaptation = false
-			if pawn.AttachedToOwner ~= nil and pawn.AttachedToOwner.AttachmentComponentsCache ~= nil then
-				for _, component in ipairs(pawn.AttachedToOwner.AttachmentComponentsCache) do
-					if string.find(component:get_full_name(), "BlightCoreRewardButton") then
-						touchingAdaptation = true
-						break
-					end
-				end
-			end
+			-- Grabbed by a leviathan (seen: the Collector Leviathan holding the player by its RightInnerTentacleSocket before the kill)
+			local inLeviathanGrab = pawn.AttachedToOwner ~= nil and string.find(pawn.AttachedToOwner:get_full_name(), "Leviathan")
+			-- Adaptation nodes (BP_AngelCombCore_C and its subclasses) hold the reward button as a component property.
+			-- Read it from the owning actor; the actor may be named StaticMeshActor_UAID_..., so its name can't be matched.
+			local attachmentOwnerActor = pawn.AttachedToOwner ~= nil and pawn.AttachedToOwner:get_outer() or nil
+			local touchingAdaptation = attachmentOwnerActor ~= nil and attachmentOwnerActor.BPC_BlightCoreRewardButton ~= nil
 
 			if inBioBed or status.inBioBed then
 				input.setRotationModeRotationDisabled(status.isMovementLocked)
@@ -741,37 +970,62 @@ uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
 				uevrUtils.enableCameraLerp(status.isMovementLocked, true, true, true, status.isMovementLocked and 0.02 or 1.0)
 			end
 			if holdingTadPole or status.holdingTadPole then
-				print("Holding TadPole") -- not working well
-				-- input.setRotationModeRotationDisabled(status.isMovementLocked)
-				-- input.setOverridePawnRotationMode(status.isMovementLocked and 1 or nil)
-				-- input.setOverrideAimMethod(status.isMovementLocked and 1 or nil)
-				-- input.setMeshRelativePositionDisabled(status.isMovementLocked)
-				input.setRotationModeRotationDisabled(status.isMovementLocked)
-				input.setOverridePawnRotationMode(status.isMovementLocked and 1 or nil)
-				input.setOverrideAimMethod(status.isMovementLocked and 1 or nil)
-
-				delay(1000, function()
-					ui.setCustomState("inputEnabled", uevrUtils.ternary(status.isMovementLocked, false, nil), 2)
-				end)
+				input.setCurrentProfileByLabel(status.isMovementLocked and "Tadpole Rider" or "Default")
+				ik.setCurrentProfileByLabel(status.isMovementLocked and "Tadpole Rider" or "Default")
+				ui.setCustomState("roomscaleEnabled", uevrUtils.ternary(status.isMovementLocked, false, nil), 2)
+				-- While attached, the game applies ControlRotation as a look offset from the seat, so the world rotation left over
+				-- from before the grab turns the camera away from the pawn's forward. Zero it so the view starts facing forward.
+				if status.isMovementLocked and pawn.Controller ~= nil then
+					pawn.Controller:SetControlRotation(uevrUtils.rotator(0, 0, 0))
+				end
+			end
+			if inLeviathanGrab or status.inLeviathanGrab then
+				input.setCurrentProfileByLabel(status.isMovementLocked and "Leviathan" or "Default")
 			end
 			if touchingAdaptation or status.touchingAdaptation then
-				print("Touching Adaptation")
 				input.setRotationModeRotationDisabled(status.isMovementLocked)
 				input.setOverridePawnRotationMode(status.isMovementLocked and 1 or nil)
 				input.setOverrideAimMethod(status.isMovementLocked and 1 or nil)
+				-- The node's attach uses CameraControl = RelativeToAttachmentSocket: the game adds ControlRotation to the socket's
+				-- direction. Zero it on attach so the view starts facing the node instead of turning from socket + previous world yaw.
+				if status.isMovementLocked and pawn.Controller ~= nil then
+					pawn.Controller:SetControlRotation(uevrUtils.rotator(0, 0, 0))
+				end
+				-- The adaptation montage disables input (montage_parameters.json inputWhenActive). Disabling input normally restores
+				-- the pawn's original bUseControllerRotationYaw = true, which snaps the pawn to ControlRotation's yaw (0) and turns
+				-- the view 90 degrees away from the node. Keep the VR pawn settings while attached.
+				input.preventPawnSettingsResetOnDisable(status.isMovementLocked == true)
+				-- The body is hidden by the is-pawn-body-hidden callback; the collar (Neck, SKM_Player_01_Collar) is a separate mesh
+				if pawn.Neck ~= nil then
+					pawn.Neck:SetVisibility(not status.isMovementLocked, false)
+				end
 
 				-- input.setRotationModeRotationDisabled(status.isMovementLocked)
 				-- input.setOverridePawnRotationMode(status.isMovementLocked and 1 or nil)
 				-- input.setOverrideAimMethod(status.isMovementLocked and 1 or nil)
 				-- input.setMeshRelativePositionDisabled(status.isMovementLocked)
-				delay(2000, function()
-					ui.setCustomState("inputEnabled", uevrUtils.ternary(status.isMovementLocked, false, nil), 2)
-				end)
+				-- Do not disable input here: disabling it restores the pawn's original bUseControllerRotationYaw = true,
+				-- and the game zeroes ControlRotation while attached, so the pawn snaps to world yaw 0 (away from the node).
 			end
 
 			status.inBioBed = inBioBed
 			status.holdingTadPole = holdingTadPole
+			status.inLeviathanGrab = inLeviathanGrab
 			status.touchingAdaptation = touchingAdaptation
+		end
+	end
+
+	-- Riding the Tadpole, ControlRotation is the look offset from the seat. The game's own yaw limits are lopsided per seat
+	-- (the left handle allows -160 to +45), so clamp the look yaw to +/-45 on either seat.
+	if status.isMovementLocked and status.holdingTadPole and pawn.Controller ~= nil then
+		local maxLookYaw = 45
+		local controlRotation = pawn.Controller.ControlRotation
+		if controlRotation ~= nil then
+			local yaw = mathLib.normalizeDeg180(controlRotation.Yaw)
+			if yaw ~= nil and math.abs(yaw) > maxLookYaw then
+				local clampedYaw = yaw > 0 and maxLookYaw or -maxLookYaw
+				pawn.Controller:SetControlRotation(uevrUtils.rotator(controlRotation.Pitch, clampedYaw, controlRotation.Roll))
+			end
 		end
 	end
 
@@ -780,14 +1034,6 @@ uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
         status.isInInteractiveUI = isInInteractiveUI
         setOverlayScale()
     end
-
-	if status.forceGrip and status.forceGrip[Handed.Right] then
-		--print(attachments.getCurrentGripAnimation(Handed.Right))
-		if isGrabbingItem(Handed.Right) then uevrUtils.executeUEVRCallbacks("attachment_grip_animation_changed", attachments.getCurrentGripAnimation(Handed.Right), Handed.Right) end
-	end
-	if status.forceGrip and status.forceGrip[Handed.Left] then
-		if isGrabbingItem(Handed.Left) then uevrUtils.executeUEVRCallbacks("attachment_grip_animation_changed", attachments.getCurrentGripAnimation(Handed.Left), Handed.Left) end
-	end
 
 	-- Water slug offsets at end of animation without this
 	if status.zeroManagedComponent ~= nil then
@@ -799,21 +1045,72 @@ uevr.sdk.callbacks.on_pre_engine_tick(function(engine, delta)
 	end
 end)
 
-uevrUtils.registerUEVRCallback("on_input_mesh_relative_position_change", function(x, y)
+-- libs/input moves only the pawn profile's body mesh (Pawn.Body) by the head-alignment offset. Move the other body layers on
+-- CharacterMesh0 with it (head, feet, hands, and equipment such as fins and boots, which attach at no socket or at "Root") so
+-- they stay joined to the body. Items on bone sockets (tools, hair attachments) are left alone. Never write the parent Mesh:
+-- the game moves it every frame, and a second writer there makes the whole body flicker.
+-- The part list is rebuilt from a once-a-second timer, and only when the mesh or its child count changed (equipment added or
+-- removed), so the tick only writes the offset. The tick keeps getValid on each part: it is a cheap existence lookup and stops
+-- a write to equipment the game freed before the next rebuild.
+local bodyLayerCache = {meshAddress = nil, childCount = nil, parts = {}, lastX = nil, lastY = nil}
+local function rebuildBodyLayerParts()
 	local currentPawn = uevrUtils.getValid(status.currentPawn)
-	if currentPawn ~= nil and currentPawn.Mesh ~= nil then
-		currentPawn.Mesh.RelativeLocation.X = x
-		currentPawn.Mesh.RelativeLocation.Y = y
-		currentPawn.Body.RelativeLocation.X = x
-		currentPawn.Body.RelativeLocation.Y = y
-		currentPawn.Head.RelativeLocation.X = x
-		currentPawn.Head.RelativeLocation.Y = y
-		currentPawn.Hair.RelativeLocation.X = x
-		currentPawn.Hair.RelativeLocation.Y = y
-		currentPawn.Neck.RelativeLocation.X = x
-		currentPawn.Neck.RelativeLocation.Y = y
-		currentPawn.Feet.RelativeLocation.X = x
-		currentPawn.Feet.RelativeLocation.Y = y
+	local mesh = currentPawn ~= nil and uevrUtils.getValid(currentPawn.Mesh) or nil
+	if mesh == nil then
+		bodyLayerCache.meshAddress, bodyLayerCache.childCount, bodyLayerCache.parts = nil, nil, {}
+		return
+	end
+	local meshAddress = mesh:get_address()
+	local childCount = mesh:GetNumChildrenComponents()
+	if bodyLayerCache.meshAddress == meshAddress and bodyLayerCache.childCount == childCount then return end
+
+	bodyLayerCache.meshAddress = meshAddress
+	bodyLayerCache.childCount = childCount
+	bodyLayerCache.parts = {}
+	-- Force a write to the new list on the next tick
+	bodyLayerCache.lastX, bodyLayerCache.lastY = nil, nil
+	local skeletalMeshClass = uevrUtils.get_class("Class /Script/Engine.SkeletalMeshComponent")
+	if skeletalMeshClass == nil then return end
+	local body = currentPawn.Body
+	local bodyAddress = body ~= nil and body:get_address() or nil
+	for i = 0, (childCount or 0) - 1 do
+		local child = mesh:GetChildComponent(i)
+		if child ~= nil and child:get_address() ~= bodyAddress and child:is_a(skeletalMeshClass) then
+			local socketName = child.AttachSocketName ~= nil and child.AttachSocketName:to_string() or "None"
+			if socketName == "None" or socketName == "Root" then
+				table.insert(bodyLayerCache.parts, child)
+			end
+		end
+	end
+end
+setInterval(1000, rebuildBodyLayerParts)
+
+uevrUtils.registerUEVRCallback("on_input_mesh_relative_position_change", function(x, y)
+	if x == bodyLayerCache.lastX and y == bodyLayerCache.lastY then return end
+	bodyLayerCache.lastX, bodyLayerCache.lastY = x, y
+	for _, part in ipairs(bodyLayerCache.parts) do
+		if uevrUtils.getValid(part) ~= nil then
+			local relativeLocation = part.RelativeLocation
+			if relativeLocation ~= nil then
+				relativeLocation.X = x
+				relativeLocation.Y = y
+			end
+		end
+	end
+end)
+
+-- A tool sits on CharacterMesh0 at "Root" until libs/attachments moves it to a hand, where its RelativeLocation is the
+-- configured grip offset. Drop it from the body layers the moment it is attached, or the body offset overwrites that grip
+-- offset. On attach and on release, clear the child count so the next timer rebuild reflects what is on the mesh again.
+attachments.registerAttachmentChangeCallback(function(id, gripHand, attachment)
+	bodyLayerCache.childCount = nil
+	if attachment == nil then return end
+	local attachmentAddress = attachment:get_address()
+	for i = #bodyLayerCache.parts, 1, -1 do
+		local part = bodyLayerCache.parts[i]
+		if uevrUtils.getValid(part) == nil or part:get_address() == attachmentAddress then
+			table.remove(bodyLayerCache.parts, i)
+		end
 	end
 end)
 
@@ -837,57 +1134,6 @@ gestures.registerSwipeLeftCallback(function(strength, hand)
     end
 end, true, true)
 
---------------------------- Grabbed object velocity calculations --------------------
-local GRAB_THROW_VELOCITY_SCALE = 1.0
-
-local function resetGrabVelocityTracking(grabItem)
-	if grabItem == nil then return end
-	grabItem.velocity = { X = 0, Y = 0, Z = 0 }
-	grabItem.lastLoc = nil
-	local component = uevrUtils.getValid(grabItem.component)
-	if component ~= nil and component.K2_GetComponentLocation ~= nil then
-		local loc = component:K2_GetComponentLocation()
-		grabItem.lastLoc = { X = loc.X, Y = loc.Y, Z = loc.Z }
-	end
-end
-
-local function clearGrabVelocityTracking(grabItem)
-	if grabItem == nil then return end
-	grabItem.velocity = nil
-	grabItem.lastLoc = nil
-end
-
-local function updateGrabVelocityTracking(grabItem, delta)
-	if grabItem == nil then return end
-	local component = uevrUtils.getValid(grabItem.component)
-	if component == nil or delta == nil or delta <= 0 or component.K2_GetComponentLocation == nil then
-		return
-	end
-
-	local loc = component:K2_GetComponentLocation()
-	local last = grabItem.lastLoc
-	local vel = grabItem.velocity
-	if vel == nil then
-		vel = { X = 0, Y = 0, Z = 0 }
-		grabItem.velocity = vel
-	end
-
-	if last ~= nil then
-		local invDelta = 1 / delta
-		vel.X = (loc.X - last.X) * invDelta
-		vel.Y = (loc.Y - last.Y) * invDelta
-		vel.Z = (loc.Z - last.Z) * invDelta
-	end
-
-	if last == nil then
-		grabItem.lastLoc = { X = loc.X, Y = loc.Y, Z = loc.Z }
-	else
-		last.X = loc.X
-		last.Y = loc.Y
-		last.Z = loc.Z
-	end
-end
----------------------------
 local function checkBreakingNodeTargetNames(parent, targetNames)
 	for _, targetName in ipairs(targetNames) do
 		--print("checkBreakingNodeTargetNames", targetName, parent:get_full_name())
@@ -896,6 +1142,28 @@ local function checkBreakingNodeTargetNames(parent, targetNames)
 			status["hasSwipeLeft"] = false
 			return true
 		end
+	end
+	return false
+end
+
+-- Things broken by the MultiTool trigger (BP_CG_BulbFlower, BP_AcidAnemone, the Ignis Coil's BP_IngisCoil_Strand_Movable)
+-- carry a UWEHealthSetComponent; BP_ResourceNode_* (A press) does not. Checks the touched actor, then its child-actor
+-- parent or owner (e.g. fruit -> anemone), and stops at the player so the held tool and the player never count.
+local MAX_HEALTH_SET_DEPTH = 3
+local function hasHealthSetInChain(actor)
+	local healthSetClass = uevrUtils.get_class("Class /Script/UWEAbilitySystem.UWEHealthSetComponent")
+	if healthSetClass == nil then return false end
+	local playerAddress = pawn ~= nil and pawn:get_address() or nil
+	local riderAddress = status.currentPawn ~= nil and status.currentPawn:get_address() or nil
+	local current = actor
+	for _ = 1, MAX_HEALTH_SET_DEPTH do
+		if current == nil then return false end
+		local address = current:get_address()
+		if address == playerAddress or address == riderAddress then return false end
+		if current:GetComponentByClass(healthSetClass) ~= nil then return true end
+		local nextActor = current:GetParentActor()
+		if nextActor == nil then nextActor = current:GetOwner() end
+		current = nextActor
 	end
 	return false
 end
@@ -924,6 +1192,14 @@ local function checkForBreakingResourceNodeByLabel(label, targetNames_A, targetN
 						status.needsRTPress = true
 						return true
 					end
+					-- The hand overlap also counts while the MultiTool is held: the tool's own query misses e.g. the Ignis Coil
+					-- strand's ProximityCapsule, which only the hand overlap picks up.
+					if (label == "Right Hand Tool" or (label == "Right Hand Overlap" and status.isMultiToolHeld)) and hasHealthSetInChain(parent) then
+						status["hasSwipeRight"] = false
+						status["hasSwipeLeft"] = false
+						status.needsRTPress = true
+						return true
+					end
 				end
 			end
 		end
@@ -932,10 +1208,14 @@ local function checkForBreakingResourceNodeByLabel(label, targetNames_A, targetN
 end
 
 local function checkForBreakingResourceNode()
-	if status["hasSwipeRight"] or status["hasSwipeLeft"] then
+	-- Each hand's swing checks only what that hand touches; the MultiTool is right-hand only.
+	if status["hasSwipeRight"] then
 		if not checkForBreakingResourceNodeByLabel("Right Hand Tool", {"BP_ResourceNode"}, {"BP_CG_BulbFlower","BP_AcidAnemoneFruit","BP_CherimoyaRotsac_Cage"}) then
 			checkForBreakingResourceNodeByLabel("Right Hand Overlap", {"BP_ResourceNode", "BP_CherimoyaRotsac_Cage"}, {})
 		end
+	end
+	if status["hasSwipeLeft"] then
+		checkForBreakingResourceNodeByLabel("Left Hand Overlap", {"BP_ResourceNode", "BP_CherimoyaRotsac_Cage"}, {})
 	end
 end
 
@@ -948,8 +1228,6 @@ uevr.sdk.callbacks.on_post_engine_tick(function(engine, delta)
 		scriptInstance.AnimationComponent.LocalCameraRotation.Roll = 0
 	end
 
-	updateVehicleOrientation()
-
 	local reticuleResource = uevrUtils.getValid(status.hoverWidget,{"CurrentInteractionBrush", "ResourceObject"})
 	if reticuleResource ~= nil then
 		local name = reticuleResource:get_full_name()
@@ -960,223 +1238,14 @@ uevr.sdk.callbacks.on_post_engine_tick(function(engine, delta)
 		end
 	end
 
-	if status.grabItem ~= nil then
-		for _, grabItem in pairs(status.grabItem) do
-			updateGrabVelocityTracking(grabItem, delta)
-		end
-	end
-
 	checkForBreakingResourceNode()
 
 end)
 
 
-local ANALOG_MAX = 32767
-local VEHICLE_PITCH_DELTA_FOR_FULL_INPUT = 20
-local VEHICLE_PITCH_DEADZONE = 0.05
-local VEHICLE_YAW_DELTA_FOR_FULL_INPUT = 10
-
-local function scaleYawDeltaToThumbValue(delta, fullInputDelta)
-	if delta == nil or fullInputDelta == nil or fullInputDelta == 0 then
-		return 0
-	end
-
-	local normalized = delta / fullInputDelta
-	local clamped = math.max(-1, math.min(1, normalized))
-	return math.floor(clamped * ANALOG_MAX)
-end
-
-local function scalePitchDeltaToThumbValue(delta)
-	if delta == nil then
-		return 0
-	end
-
-	local magnitude = math.abs(delta)
-	if magnitude <= VEHICLE_PITCH_DEADZONE then
-		return 0
-	end
-
-	local normalized = math.max(0, math.min(1, (magnitude - VEHICLE_PITCH_DEADZONE) / (VEHICLE_PITCH_DELTA_FOR_FULL_INPUT - VEHICLE_PITCH_DEADZONE)))
-	local curved = normalized * normalized
-	local signedValue = curved * (delta < 0 and -1 or 1)
-	return math.floor(signedValue * ANALOG_MAX)
-end
-
-
 ---------------------------------------------------------------------------------
 --- Pickup handling
 ---------------------------------------------------------------------------------
--- Exact worldpop blueprint suffix -> pickup class to spawn
-local WORLD_POP_PICKUP_CLASSES = {
-	BP_WorldPopSpawnedCopper_C = "BlueprintGeneratedClass /Game/Blueprints/Items/Resources/BP_Copper.BP_Copper_C",
-	BP_WorldPopSpawnedTitanium_C = "BlueprintGeneratedClass /Game/Blueprints/Items/Resources/BP_Titanium.BP_Titanium_C",
-	BP_WorldPopSpawnedLead_C = "BlueprintGeneratedClass /Game/Blueprints/Items/Resources/BP_Lead.BP_Lead_C",
-	BP_WorldPopSpawnedQuartz_C = "BlueprintGeneratedClass /Game/Blueprints/Items/Resources/BP_Quartz.BP_Quartz_C",
-	BP_WorldPopSpawnedSilver_C = "BlueprintGeneratedClass /Game/Blueprints/Items/Resources/BP_Silver.BP_Silver_C",
-	BP_WorldPopSpawnedSulfur_C = "BlueprintGeneratedClass /Game/Blueprints/Items/Resources/BP_Sulfur.BP_Sulfur_C",
-	BP_WaterSlugWorldPopProxy_C = "BlueprintGeneratedClass /Game/Blueprints/Items/BP_WaterSlug.BP_WaterSlug_C",
-	BP_LuciferRotsac_C = "BlueprintGeneratedClass /Game/Blueprints/Items/Resources/BP_LuciferRotsac.BP_LuciferRotsac_C",
-	BP_AcidAnemone_MedigelSac_C = "BlueprintGeneratedClass /Game/Blueprints/Resources/BP_AcidAnemone_MedigelSac_Dropped.BP_AcidAnemone_MedigelSac_Dropped_C",
-	BP_Halfmoon_variant02_C = "BlueprintGeneratedClass /Game/Blueprints/AI/Agents/SmallCreature007_Halfmoon/BP_Halfmoon_variant02.BP_Halfmoon_variant02_C",
-}
--- Substring fallback when worldpop class name doesn't match suffix keys exactly
-local WORLD_POP_PICKUP_SUBSTRINGS = {
-	WorldPopSpawnedCopper = WORLD_POP_PICKUP_CLASSES.BP_WorldPopSpawnedCopper_C,
-	WorldPopSpawnedTitanium = WORLD_POP_PICKUP_CLASSES.BP_WorldPopSpawnedTitanium_C,
-	WorldPopSpawnedLead = WORLD_POP_PICKUP_CLASSES.BP_WorldPopSpawnedLead_C,
-	WorldPopSpawnedQuartz = WORLD_POP_PICKUP_CLASSES.BP_WorldPopSpawnedQuartz_C,
-	WorldPopSpawnedSilver = WORLD_POP_PICKUP_CLASSES.BP_WorldPopSpawnedSilver_C,
-	WorldPopSpawnedSulfur = WORLD_POP_PICKUP_CLASSES.BP_WorldPopSpawnedSulfur_C,
-	WaterSlug = WORLD_POP_PICKUP_CLASSES.BP_WaterSlugWorldPopProxy_C,
-	LuciferRotsac = WORLD_POP_PICKUP_CLASSES.BP_LuciferRotsac_C,
-	AcidAnemone = WORLD_POP_PICKUP_CLASSES.BP_AcidAnemone_MedigelSac_C,
-	Halfmoon = WORLD_POP_PICKUP_CLASSES.BP_Halfmoon_variant02_C,
-}
---should we be able to pick up scannables?
---checkForCollision called forComponent:  StaticMeshComponent /Game/Maps/Main/L_Main/_Generated_/18HIIUCZJ2M7G1J4XJ7JHQPOP.L_Main.PersistentLevel.BP_Rebreather_Scannable_C_UAID_C87F54668C7CE18902_1350195401.BaseMesh
-
-local function getWorldPopClassName(worldPopActor)
-	local classObj = worldPopActor:get_class()
-	if classObj == nil or classObj.get_full_name == nil then
-		return worldPopActor:get_full_name()
-	end
-	return classObj:get_full_name()
-end
-
-local function getWorldPopBlueprintSuffix(worldPopActor)
-	local className = getWorldPopClassName(worldPopActor)
-	local suffix = string.match(className, "([^%.%s]+_C)%s*$")
-	if suffix ~= nil then
-		return suffix
-	end
-	return className
-end
-
-local function getPickupClassPathForWorldPop(worldPopActor)
-	local className = getWorldPopClassName(worldPopActor)
-	local suffix = getWorldPopBlueprintSuffix(worldPopActor)
-	local path = WORLD_POP_PICKUP_CLASSES[suffix]
-	if path ~= nil then
-		print("[worldpop] matched", suffix, "->", path)
-		return path
-	end
-	for key, fallbackPath in pairs(WORLD_POP_PICKUP_SUBSTRINGS) do
-		if string.find(className, key, 1, true) then
-			print("[worldpop] matched (substring)", key, "in", suffix, "->", fallbackPath)
-			return fallbackPath
-		end
-	end
-	print("[worldpop] no pickup mapping for", className, "(suffix:", suffix, ")")
-	return nil
-end
-
-local function getWorldPopGripMesh(worldPopActor, meshComponent)
-	if meshComponent ~= nil and uevrUtils.getValid(meshComponent) ~= nil then
-		return meshComponent
-	end
-	local staticMesh = uevrUtils.getValid(worldPopActor, {"StaticMesh"})
-	if staticMesh ~= nil then
-		return staticMesh
-	end
-	return uevrUtils.getValid(worldPopActor, {"RootComponent"})
-end
-
-local function hideWorldPopActor(worldPopActor)
-	worldPopActor:SetActorHiddenInGame(true)
-	worldPopActor:SetActorEnableCollision(false)
-end
-
-local function spawnPickupProxyForWorldPop(worldPopActor, meshComponent)
-	--print("Spawning pickup proxy for worldpop", worldPopActor:get_full_name(), meshComponent:get_full_name())
-	local classPath = getPickupClassPathForWorldPop(worldPopActor)
-	if classPath == nil then
-		--print("[worldpop] no pickup mapping for", getWorldPopClassName(worldPopActor))
-		return nil, nil
-	end
-
-	local transform = meshComponent:K2_GetComponentToWorld()
-	local pickup = uevrUtils.spawn_actor_of_class(classPath, transform, 1, nil)
-	if pickup == nil then
-		--print("[worldpop] spawn failed retrying by loading asset:", classPath)
-		uevrUtils.getLoadedAsset(classPath)
-		pickup = uevrUtils.spawn_actor_of_class(classPath, transform, 1, nil)
-	end
-	if pickup == nil then
-		local gripMesh = getWorldPopGripMesh(worldPopActor, meshComponent)
-		if gripMesh ~= nil then
-			--print("[worldpop] spawn failed, gripping worldpop actor directly:", worldPopActor:get_full_name())
-			return worldPopActor, gripMesh
-		end
-		print("[worldpop] spawn failed and no grip mesh:", classPath)
-		return nil, nil
-	end
-
-	local mesh = pickup.Mesh
-	if mesh == nil then
-		mesh = pickup.MeshComponent
-		if mesh == nil then
-			--print("[worldpop] spawned pickup has no Mesh or MeshComponent:", pickup:get_full_name())
-			uevrUtils.destroy_actor(pickup)
-			return nil, nil
-		end
-	end
-
-	mesh:SetMobility(EComponentMobility.Movable)
-    mesh:SetCollisionEnabled(ECollisionEnabled.QueryAndPhysics)
-    mesh:SetCollisionObjectType(ECollisionChannel.ECC_PhysicsBody)
-    mesh.BodyInstance.bSimulatePhysics = true
-    mesh.BodyInstance.bEnableGravity = false
-    mesh:SetEnableGravity(false)
-    mesh:WakeAllRigidBodies()
-    mesh:SetSimulatePhysics(false)
-    mesh:SetCollisionResponseToChannel(ECollisionChannel.ECC_Pawn, ECollisionResponse.Ignore)
-
-	hideWorldPopActor(worldPopActor)
-	--print("[worldpop] spawned pickup proxy:", pickup:get_full_name(), "from", classPath)
-	return pickup, mesh
-end
-
-local resourceAttachOptions = {
-	detachFromOriginOnGrip = false,
-	maintainWorldPositionOnDetachFromOrigin = true,
-	detachFromParentOnRelease = true,
-	maintainWorldPositionOnDetachFromParent = true,
-	reattachToOriginOnRelease = false,
-	restoreTransformToOriginOnReattach = false,
-	useZeroTransformOnReattach = false,
-	allowChildVisibilityHandling = false,
-	allowChildHiddenInGameHandling = false,
-	allowRenderInMainPassHandling = false,
-    useCurrentAttachedSocketName = false,
-	allowMobiltyChange = true
-}
-local function gripResourceItem(handed, parent, component, usePhysicsHandle, sourceActor)
-	print("Gripping resource item", parent:get_full_name(), component:get_full_name(), usePhysicsHandle)
-
-	-- Register the grab before attach/physics changes so the other hand sees it immediately.
-	if status.grabItem == nil then status.grabItem = {} end
-	if status.grabItem[handed] == nil then status.grabItem[handed] = {} end
-	status.grabItem[handed].component = component
-	status.grabItem[handed].parent = parent
-	status.grabItem[handed].sourceActor = sourceActor or parent
-	status.grabItem[handed].usePhysicsHandle = usePhysicsHandle or false
-	resetGrabVelocityTracking(status.grabItem[handed])
-
-	component:SetCollisionResponseToChannel(ECollisionChannel.ECC_Pawn, ECollisionResponse.Ignore)
-	if parent.NetMulticast_SetPhysicsEnabled ~= nil then
-		parent:NetMulticast_SetPhysicsEnabled(false, true)
-		--parent:SetReplicatedCollisionEnabled(false)
-		--parent:SetReplicatedSimulatePhysics(false)
-	end
-
-	resourceAttachOptions.usePhysicsHandle = usePhysicsHandle or false
-	local rightHandComponent, leftHandComponent = getHandComponents()
-	if handed == Handed.Right then
-		local rightSuccess = attachments.attachToMesh(component, rightHandComponent, "hand_r", Handed.Right, resourceAttachOptions)
-	else
-		local leftSuccess = attachments.attachToMesh(component, leftHandComponent, "hand_l", Handed.Left, resourceAttachOptions)
-	end
-end
 local function isCarryingLocker()
 	local anim = status.currentPawn and status.currentPawn.BPC_CharacterAnimationComponent
 	return anim and anim.bIsCarrying and anim.CarryableActor and string.find(anim.CarryableActor:get_full_name(), "FloatingLocker", 1, true)
@@ -1186,10 +1255,8 @@ local triggerNames = {"Button", "Lever", "Blackbox_Clickable", "Nrtv_QuartzChip"
 local triggerDPadNames = {"LabelWidget"}
 local function checkForTriggerCollision(handed)
 	local collisionComponents = collision.getCollisionComponentsByLabel(handed == Handed.Right and "Right Hand Overlap" or "Left Hand Overlap")
-	print("Collision components:", collisionComponents, #collisionComponents)
 	if collisionComponents ~= nil and #collisionComponents > 0 then
 		for _, component in ipairs(collisionComponents) do
-			print("checkForTriggerCollision called forComponent:", component:get_full_name())
 			for _, triggerDPadName in ipairs(triggerDPadNames) do
 				if string.find(component:get_full_name(), triggerDPadName, 1, true) then
 					status.needDPadDown = true
@@ -1210,10 +1277,8 @@ end
 local gripNames = {"Lever", "BP_RecipeGainDataCard_Button", "UWEInventoryInteractionComponent", "Nrtv_QuartzChip", "Blackbox_Clickable", "SupplyLocker", "Ladder","PowerInventoryInteraction", "PilotVehicleInteraction", "UpgradeInventoryInteraction", "BlightCoreRewardButton"}
 local function checkForGripCollision(handed)
 	local collisionComponents = collision.getCollisionComponentsByLabel(handed == Handed.Right and "Right Hand Overlap" or "Left Hand Overlap")
-	print("Collision components:", collisionComponents, #collisionComponents)
 	if collisionComponents ~= nil and #collisionComponents > 0 then
 		for _, component in ipairs(collisionComponents) do
-			print("checkForGripCollision called forComponent:", component:get_full_name())
 			for _, gripName in ipairs(gripNames) do
 				if string.find(component:get_full_name(), gripName, 1, true) then
 					status.needsAPress = true
@@ -1225,182 +1290,27 @@ local function checkForGripCollision(handed)
 	return false
 end
 
-local function checkForCollision(handed)
-	if status.currentAttachment ~= nil and status.currentAttachment[handed] ~= nil then return end
-	if isGrabbingItem(handed) then return end
-
-	local collisionComponents = collision.getCollisionComponentsByLabel(handed == Handed.Right and "Right Hand Overlap" or "Left Hand Overlap")
-	print("Collision components:", collisionComponents, #collisionComponents)
-	if collisionComponents ~= nil and #collisionComponents > 0 then
-		for _, component in ipairs(collisionComponents) do
-			--print("checkForCollision called forComponent:", component:get_full_name())
-			local parent = component:GetOwner()
-			-- Skip if the other hand is already gripping this item (compare source actor for proxy grips).
-			if isItemGrippedByOtherHand(handed, parent) then
-				--print("  Other hand already gripping this item, skipping")
-			else
-				if component:is_a(uevrUtils.get_class("Class /Script/Engine.CapsuleComponent")) then
-					print("  Found CapsuleComponent component with parent", parent:get_full_name())
-					if parent ~= nil then
-						local pickup, mesh = spawnPickupProxyForWorldPop(parent, parent.RootComponent)
-						if pickup ~= nil and mesh ~= nil then
-							gripResourceItem(handed, pickup, mesh, false, parent)
-							return true
-						end
-					end
-				elseif parent:is_a(uevrUtils.get_class("Class /Script/UWEWorldPopulation2.UWEWorldPopResourceBaseActor")) then
-					print("  Found UWEWorldPopResourceBaseActor pickup", parent:get_full_name())
-					local pickup, mesh = spawnPickupProxyForWorldPop(parent, component)
-					if pickup ~= nil and mesh ~= nil then
-						gripResourceItem(handed, pickup, mesh, false, parent)
-						return true
-					end
-				elseif parent:is_a(uevrUtils.get_class("Class /Script/Subnautica2.SN2PickupItem")) then
-					print("  Found SN2PickupItem pickup", parent:get_full_name(), parent:get_class():get_full_name())
-					if string.find(parent:get_full_name(), "BP_AcidAnemone_MedigelSac_C", 1, true) then
-						local pickup, mesh = spawnPickupProxyForWorldPop(parent, component)
-						if pickup ~= nil and mesh ~= nil then
-							gripResourceItem(handed, pickup, mesh, false, parent)
-							return true
-						end
-					end
-					gripResourceItem(handed, parent, component, false)
-					return true
-				--cant use the mobile locker until we find a way to disbale collision while holding it
-				-- elseif parent:is_a(uevrUtils.get_class("Class /Script/UWECarryable.UWECarryableActorPowered")) and string.find(component:get_full_name(), "UWECarryableRootComponent", 1, true) then
-				-- 	print("  Found UWECarryableActorPowered pickup", parent:get_full_name())
-				-- 	if false or not isCarryingLocker() then -- skip if already carry locker via game mechanics
-				-- 		gripResourceItem(handed, parent, component, false)
-				-- 		--component:SetCollisionObjectType(32)--ECollisionChannel.ECC_Pawn)
-				-- 		--component:SetCollisionResponseToAllChannels(ECollisionResponse.Overlap)
-				-- 		--component:SetCollisionResponseToChannel(ECollisionChannel.ECC_Pawn, ECollisionResponse.Ignore)
-				-- 		status.grabItem[handed].isLocker = true
-				-- 		return true
-				-- 	end
-			elseif parent:is_a(uevrUtils.get_class("Class /Script/UWEInventory.UWEBaseItem")) then
-				print("  Found UWEBaseItem component with parent")
-				if parent ~= nil then
-					gripResourceItem(handed, parent, component, false)
-					return true
-				end
-			elseif component:is_a(uevrUtils.get_class("Class /Script/Engine.SphereComponent")) then
-					--instead of using the SphereComponent get the parents MeshComponent
-					print("  Found SphereComponent component with parent", parent:get_full_name())
-					if parent.MeshComponent ~= nil then
-						print("Gripping Unknown pickup", parent:get_full_name(), component:get_full_name())
-						component:SetCollisionResponseToChannel(ECollisionChannel.ECC_Pawn, ECollisionResponse.Ignore)
-						if parent.NetMulticast_SetPhysicsEnabled ~= nil then
-							parent:NetMulticast_SetPhysicsEnabled(false, true)
-						end
-
-						-- if parent.MeshComponent ~= nil then
-						-- 	local animInstance = uevrUtils.getValid(parent.MeshComponent, {"AnimScriptInstance"})
-						-- 	if animInstance ~= nil then 
-						-- 		if animInstance.LockAIResources ~= nil then
-						-- 			animInstance:LockAIResources(true,true)
-						-- 			animInstance:SetRootMotionMode(0)
-						-- 			print("SetMeshDriver to nil")
-						-- 		else
-						-- 			print("SetMeshDriver to nil failed")
-						-- 		end
-						-- 	end
-						-- end
-
-						-- if parent.MeshComponent ~= nil then
-						-- 	local animComponent = uevrUtils.getValid(parent.BPC_CreatureAnimationComponent)
-						-- 	if animComponent ~= nil then 
-						-- 		animComponent:SetSyncDriver(nil,false,0,0)
-						-- 		animComponent:Deactivate()
-						-- 		animComponent:EndAbility()
-						-- 		print("SetSyncDriver to nil")
-						-- 	end
-						-- end
-
-						gripResourceItem(handed, parent, component, false)
-						return true
-					end
-				end
-			end
-		end
+-- Grabbing, carrying, throwing and collecting items is helpers/interactions' (libs/grabbable). A release at the ear with an empty hand
+-- switches tools (right) or opens the inventory (left); a press that had an item ends with grabbable collecting it there instead.
+local function onGripReleased(handed)
+	local hadItem = status.pressHadItem ~= nil and status.pressHadItem[handed] == true
+	if status.pressHadItem ~= nil then status.pressHadItem[handed] = nil end
+	if handed == Handed.Right and status.hasRightHandInventory then
+		if not hadItem then status.needDPadRight = true end -- empty right hand at the shoulder switches weapons
+		status.hasRightHandInventory = false
 	end
-	return false
+	if handed == Handed.Left and status.hasLeftHandInventory then
+		if not hadItem then status.needsMenuPress = true end
+		status.hasLeftHandInventory = false
+	end
 end
 
-local function releaseGrippedComponents(handed, noPhysics)
-	if not isGrabbingItem(handed) then
-		if status.hasRightHandInventory and handed == Handed.Right then
-			status.needsMenuPress = true
-			status.hasRightHandInventory = false
-		end
-		if status.hasLeftHandInventory and handed == Handed.Left then
-			status.needsMenuPress = true
-			status.hasLeftHandInventory = false
-		end
-	else
-		if status.hasRightHandInventory and handed == Handed.Right then
-			status.needsAPress = true
-			status.hasRightHandInventory = false
-		end
-		if status.hasLeftHandInventory and handed == Handed.Left then
-			status.needsAPress = true
-			status.hasLeftHandInventory = false
-		end
-	end
-
-	if not isGrabbingItem(handed) then return end
-
-	--print("Releasing gripped components")
-	local grabItem = getGrabItem(handed)
-	local grabComponent = grabItem ~= nil and uevrUtils.getValid(grabItem.component) or nil
-
-	local grabParent = getGrabItemParent(handed)
-	if grabParent ~= nil and grabParent.NetMulticast_SetPhysicsEnabled ~= nil then
-		grabParent:NetMulticast_SetPhysicsEnabled(true, true)
-	end
-
-	attachments.detachGripAttachments(handed)
-
-	if grabComponent ~= nil then
-		if noPhysics ~= true then
-			---@diagnostic disable-next-line: need-check-nil
-			local velocity = grabItem.velocity or { X = 0, Y = 0, Z = 0 }
-			local impulse = {
-				X = velocity.X * GRAB_THROW_VELOCITY_SCALE,
-				Y = velocity.Y * GRAB_THROW_VELOCITY_SCALE,
-				Z = velocity.Z * GRAB_THROW_VELOCITY_SCALE,
-			}
-			grabComponent:AddImpulse(impulse, uevrUtils.fname_from_string("None"), true)
-		end
-		--disable the hand collision for a few seconds so the dropped item can get out of the way
-		collision.setCollisionResponseToChannelByLabel(handed == Handed.Right and "Right Hand Collision" or "Left Hand Collision", ECollisionChannel.ECC_PhysicsBody, ECollisionResponse.Ignore)
-		delay(1500, function()
-			collision.setCollisionResponseToChannelByLabel(handed == Handed.Right and "Right Hand Collision" or "Left Hand Collision", ECollisionChannel.ECC_PhysicsBody, ECollisionResponse.Block)
-		end)
-		grabComponent:SetCollisionResponseToChannel(ECollisionChannel.ECC_Pawn, ECollisionResponse.Block)
-
-		--clearGrabVelocityTracking(grabItem)
-	end
-
-	releaseGrabItem(handed)
-end
-
-local function onGripChanged(handed, isGripping)
+-- inVehicle: no touch presses (a grip near PilotVehicleInteraction would press A and leave the vehicle).
+local function onGripChanged(handed, isGripping, inVehicle)
 	if isGripping then
-		--print("Gripping", handed)
-		checkForGripCollision(handed) -- non-gripping activation
-		if checkForCollision(handed) then
-			if status.forceGrip == nil then status.forceGrip = {} end
-			status.forceGrip[handed] = true
-			--ugly hack to make hands animate correctly for world items
-			delay(200, function()
-				status.forceGrip[handed] = false
-			end)
-		end
+		if not inVehicle then checkForGripCollision(handed) end -- non-gripping activation
 	else
-		--print("Not gripping", handed)
-		--if status.lockHold == false then
-			releaseGrippedComponents(handed)
-		--end
+		onGripReleased(handed)
 	end
 end
 
@@ -1425,12 +1335,38 @@ uevrUtils.createDeferral("left_hand_inventory", 200, function()
 	status.hasLeftHandInventory = false
 end)
 
+-- Physical Item Grab (helpers/interactions) leaves the grips alone in interactive UI, and in a vehicle unless Physical Driving 2 is on.
+interactions.setClaimFilter(function(state, hand)
+	if ui.isRemapDisabled() == true then return false end
+	if status.currentVehicle ~= nil and status.currentVehicle ~= "Default" then
+		-- Physical Driving 2: the yoke's grip claim (helpers/grip_priority YOKE) outranks item grabs, so items stay grabbable.
+		return configui.getValue("physical_driving_2") == true
+	end
+	return true
+end)
+
+-- Left ear grip (inventory / PDA): once an empty left hand grips at the ear, it owns the rest of that press, so the yoke and item
+-- grabs let go of it and the game never sees LB. checkGrabState still reads the raw button (libs/grip hides it only post-input),
+-- so the release still opens the PDA. A press holding an item stays with interactions (an item released at the ear is collected).
+local earPress = nil -- the libs/grip press the left ear grip took
+grip.registerClaim("ear", function(hand, state, press)
+	if hand ~= Handed.Left then return nil end
+	if earPress == press then return GRIP_PRIORITY.EAR end
+	if not configui.getValue("physical_interaction") or ui.isRemapDisabled() == true or interactions.isHolding(hand) then return nil end
+	local _, _, _, isGrabbingEar = gestures.getHeadGestures(state, hand, true)
+	if not isGrabbingEar then return nil end
+	earPress = press
+	return GRIP_PRIORITY.EAR
+end, {continuous = true})
+
 local STICK_DEADZONE = 22000
 local xInputStatus = {}
-local function checkGrabState(state)
+-- inVehicle: in a vehicle, only the left ear grip (inventory / PDA) and the queued presses; no
+-- tool switching, touch presses or swim remap, so the sticks and grips stay the vehicle's.
+local function checkGrabState(state, inVehicle)
 	local isEatingRight, isGrabbingGlassesRight, gripHeadRight, isGrabbingEarRight, triggerMouthRight, isScratchingEyesRight, triggerHeadRight, isScratchingEarRight = gestures.getHeadGestures(state, Handed.Right, true)
 	local isEatingLeft, isGrabbingGlassesLeft, gripHeadLeft, isGrabbingEarLeft, triggerMouthLeft, isScratchingEyesLeft, triggerHeadLeft, isScratchingEarLeft = gestures.getHeadGestures(state, Handed.Left, true)
-	if isGrabbingEarRight then
+	if isGrabbingEarRight and not inVehicle then
 		status.hasRightHandInventory = isGrabbingEarRight
 		uevrUtils.updateDeferral("right_hand_inventory")
 		--print("Grabbing ear")
@@ -1475,16 +1411,26 @@ local function checkGrabState(state)
 		status.needDPadRight = false
 	end
 
+	-- Whether each grip press had an item in hand, for the ear gestures on release (onGripReleased). Grabbable reads the grips before
+	-- this callback, so on a release frame the item may already be gone; the press is remembered from its earlier frames.
+	for _, hand in ipairs({Handed.Left, Handed.Right}) do
+		if interactions.isHolding(hand) then
+			if status.pressHadItem == nil then status.pressHadItem = {} end
+			status.pressHadItem[hand] = true
+		end
+	end
+
 	local isGrippingLeft = uevrUtils.isButtonPressed(state, XINPUT_GAMEPAD_LEFT_SHOULDER)
 	local isGrippingRight = uevrUtils.isButtonPressed(state, XINPUT_GAMEPAD_RIGHT_SHOULDER)
 	if xInputStatus.isGrippingLeft ~= isGrippingLeft then
 		xInputStatus.isGrippingLeft = isGrippingLeft
-		onGripChanged(Handed.Left, isGrippingLeft)
+		onGripChanged(Handed.Left, isGrippingLeft, inVehicle)
 	end
 	if xInputStatus.isGrippingRight ~= isGrippingRight then
 		xInputStatus.isGrippingRight = isGrippingRight
-		onGripChanged(Handed.Right, isGrippingRight)
+		onGripChanged(Handed.Right, isGrippingRight, inVehicle)
 	end
+	if inVehicle then return end
 
 	local isTriggeringLeft = state.Gamepad.bLeftTrigger > 0
 	local isTriggeringRight = state.Gamepad.bRightTrigger > 0
@@ -1510,66 +1456,62 @@ local function checkGrabState(state)
 	end
 end
 
+-- Holster gesture: right grip with the controller pointing down (toggleHolster runs on the next engine tick). On foot only, not in
+-- menus, cutscenes or pause, and not for a press another grip system owns (Physical Item Grab taking an item). Priority 20: after
+-- libs/grip (90) decides the press owner, before interactions (10) and checkGrabState (0) rewrite RB from the right stick.
+uevrUtils.registerOnPreInputGetStateCallback(function(retval, user_index, state)
+	if not uevrUtils.isButtonPressed(state, XINPUT_GAMEPAD_RIGHT_SHOULDER) then
+		status.holsterGripLatched = false
+	end
+	-- Asked every frame so the gesture sees each release; it fires once, at the start of a press.
+	local isHolstering = gestures.detectGestureWithState(gestures.Gesture.HOLSTER, state, Handed.Right, false)
+	if not isHolstering or status.currentVehicle ~= "Default" or ui.isRemapDisabled() == true
+		or uevrUtils.isGamePaused() or uevrUtils.isInCutscene() or grip.getOwner(Handed.Right) ~= nil then
+		return
+	end
+	status.holsterToggleRequested = true
+	-- Without Physical Interaction the game sees the right grip (RB, swim up): keep this press from it until release.
+	status.holsterGripLatched = not configui.getValue("physical_interaction")
+end, 20)
+
+-- Right trigger in front of the eyes (box-zone EYE_ZONE_TRIGGER) opens the main menu: Start once per trigger press. The trigger is
+-- taken from every other handler and the game until it is released, so nothing else acts on that pull. Priority 99999: after the
+-- tutorial's capture (100000+, which owns input while a tutorial is open), before libs/grip (90) and everything below it.
+local eyesTriggerRightHeld = false
+uevrUtils.registerOnPreInputGetStateCallback(function(retval, user_index, state)
+	if user_index ~= 0 or state == nil or state.Gamepad == nil then return end
+	if eyesTriggerRightHeld then
+		if state.Gamepad.bRightTrigger > 0 then
+			state.Gamepad.bRightTrigger = 0
+		else
+			eyesTriggerRightHeld = false
+		end
+		return
+	end
+	local _, _, _, _, triggerEyes = gestures.getHeadZoneGestures(state, Handed.Right, true)
+	if triggerEyes then
+		eyesTriggerRightHeld = true
+		state.Gamepad.bRightTrigger = 0
+		uevrUtils.pressButton(state, XINPUT_GAMEPAD_START)
+	end
+end, 99999)
+
+uevrUtils.registerOnPostInputGetStateCallback(function(retval, user_index, state)
+	if status.holsterGripLatched then
+		uevrUtils.unpressButton(state, XINPUT_GAMEPAD_RIGHT_SHOULDER)
+	end
+end)
+
 uevrUtils.registerOnPreInputGetStateCallback(function(retval, user_index, state)
 	if ui.isRemapDisabled() ~= true then
-		if configui.getValue("physical_driving") and status.currentVehicle ~= "Default" then
-			if status.physicalDriving == nil then status.physicalDriving = {} end
-			local leftGripPressed = uevrUtils.isButtonPressed(state, XINPUT_GAMEPAD_LEFT_SHOULDER)
-			local rightGripPressed = uevrUtils.isButtonPressed(state, XINPUT_GAMEPAD_RIGHT_SHOULDER)
-			local newGripPressed = leftGripPressed and rightGripPressed
-			if status.physicalDriving.isGripping ~= newGripPressed then
-				status.physicalDriving.isGripping = newGripPressed
-				if newGripPressed then
-					status.physicalDriving.isGrippingWheel = not status.physicalDriving.isGrippingWheel
-					if status.physicalDriving.isGrippingWheel then
-						--print("Gripping wheel")
-						local rotation = configui.getValue("tadpole_right_hand_rotation_offset") or {0,0,0}
-						local location = configui.getValue("tadpole_right_hand_location_offset") or {0,0,0}
-						--uevrUtils.executeUEVRCallbacks("on_accessory_attach", Handed.Right, pawn.Mesh, "steeringWheel_hand_r", 0, {-6.2, 5.2, -4.0}, {0, -180, 0})
-						--uevrUtils.executeUEVRCallbacks("on_accessory_attach", Handed.Left, pawn.Mesh, "steeringWheel_hand_l", 0, {6.2, -5.2, 4.0}, {0, 0, -180})
-						uevrUtils.executeUEVRCallbacks("on_accessory_attach", Handed.Right, pawn.Mesh, "steeringWheel_hand_r", 0, {-6.7, 5.1, -0.6}, {0, -171.5, 0})
-						uevrUtils.executeUEVRCallbacks("on_accessory_attach", Handed.Left, pawn.Mesh, "steeringWheel_hand_l", 0, {6.7, -5.1, 0.6}, {0, 0, -188.5})
-						handsAnimation.setHoldingAttachment(Handed.Right, "scanner")
-						handsAnimation.setHoldingAttachment(Handed.Left, "scanner")
-					else
-						--print("Not gripping wheel")
-						releaseVehicle()
-					end
-				end
-			end
-			if configui.getValue("physical_interaction") then
-				checkGrabState(state)
-			end
-
-			if not status.physicalDriving.isGrippingWheel or newGripPressed then
-				uevrUtils.unpressButton(state, XINPUT_GAMEPAD_LEFT_SHOULDER)
-				uevrUtils.unpressButton(state, XINPUT_GAMEPAD_RIGHT_SHOULDER)
-				state.Gamepad.sThumbRY = 0
-				state.Gamepad.sThumbRX = 0
-				state.Gamepad.sThumbLY = 0
-				state.Gamepad.sThumbLX = 0
-			end
-			if status.physicalDriving.isGrippingWheel then
-				state.Gamepad.sThumbRY = scalePitchDeltaToThumbValue(status.physicalDriving.pitchDelta)
-				state.Gamepad.sThumbRX = scaleYawDeltaToThumbValue(status.physicalDriving.yawDelta, VEHICLE_YAW_DELTA_FOR_FULL_INPUT)
-			end
-		else
+		if configui.getValue("physical_interaction") and status.currentVehicle ~= nil and status.currentVehicle ~= "Default" then
+			-- In a vehicle: the left ear grip still opens the PDA.
+			checkGrabState(state, true)
 		end
 		if configui.getValue("physical_interaction")  and status.currentVehicle == "Default" then
 			checkGrabState(state)
 		end
 	end
-end)
-
-configui.onUpdate("tadpole_right_hand_rotation_offset", function(value)
-	--pawn.Mesh is correct here because we want the tadpole mesh
-	local location = configui.getValue("tadpole_right_hand_location_offset") or {X=0, Y=0, Z=0}
-	uevrUtils.executeUEVRCallbacks("on_accessory_attach", Handed.Left, pawn.Mesh, "steeringWheel_hand_l", 0, {location.X or 0, location.Y or 0, location.Z or 0}, {value.Pitch, value.Yaw, value.Roll})
-end)
-
-configui.onUpdate("tadpole_right_hand_location_offset", function(value)
-	local rotation = configui.getValue("tadpole_right_hand_rotation_offset") or {Pitch=0, Yaw=0, Roll=0}
-	uevrUtils.executeUEVRCallbacks("on_accessory_attach", Handed.Left, pawn.Mesh, "steeringWheel_hand_l", 0, {value.X or 0, value.Y or 0, value.Z or 0}, {rotation.Pitch or 0, rotation.Yaw or 0, rotation.Roll or 0})
 end)
 
 configui.onCreateOrUpdate("hands_type", function(value)
@@ -1587,17 +1529,29 @@ configui.onCreateOrUpdate("disable_post_process_materials", function(value)
 	uevrUtils.set_cvar_int("r.postprocessing.disablematerials",  value and 1 or 0)
 end)
 
-configui.onCreateOrUpdate("physical_driving", function(value)
-	configui.setHidden("physical_driving_info", not value)
+configui.onCreateOrUpdate("physical_driving_2", function(value)
+	configui.setHidden("physical_driving_2_info", not value)
+	tadpole.setEnabled(value)
 end)
 
 configui.onCreateOrUpdate("physical_interaction", function(value)
 	configui.setHidden("physical_interaction_info_group", not value)
+	interactions.setEnabled(value)
+end)
+
+configui.onCreateOrUpdate("use_controller_mouse", function(value)
+	mouse.setOverrideEnable(value)
+	vrCursor.setEnabled(value)
 end)
 
 configui.onCreateOrUpdate("overlay_scale", function(value)
     setOverlayScale()
 end)
 
+configui.onUpdate("leviathans_ignore_player", function(value)
+	updateLeviathanIgnoreTag()
+end)
+
+mechanisms.init()
 configui.create(configDefinition)
 

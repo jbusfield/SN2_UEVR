@@ -1,4 +1,11 @@
 local M = {}
+M.HeightSource =
+{
+    ROOT_COMPONENT = 1,
+    PAWN_BONE = 2,
+    CUSTOM = 3,
+}
+
 M.AimMethod =
 {
     UEVR = 1,
@@ -25,6 +32,8 @@ M.PawnRotationMode =
 	LOCKED = 4,
     SIMPLE = 5,
     ADVANCED = 6,
+    -- The body turns toward the head while the left stick is pushed (whileMovingTurnSpeed)
+    WHILE_MOVING = 7,
 }
 
 M.PawnPositionMode =

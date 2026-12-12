@@ -208,7 +208,17 @@ end
 -- end)
 
 
-function M.update(bodyYaw, headsetYaw, deltaTime)
+-- minAngularDeviation, capped at maxStartAngle when it is given: a caller that turns the body itself
+-- once the head passes that angle (such as input.lua's max angular deviation) needs body_yaw to start below it.
+local function getStartAngle(maxStartAngle)
+    if maxStartAngle ~= nil and maxStartAngle < minAngularDeviation then
+        return math.max(1, maxStartAngle)
+    end
+    return minAngularDeviation
+end
+
+function M.update(bodyYaw, headsetYaw, deltaTime, maxStartAngle)
+    local startAngle = getStartAngle(maxStartAngle)
     bodyYaw = normalizeYaw(bodyYaw)
     headsetYaw = normalizeYaw(headsetYaw)
 
@@ -233,7 +243,7 @@ function M.update(bodyYaw, headsetYaw, deltaTime)
             local alpha = math.min(1, (dynamicSpeed * deltaTime) / absDiff)
             return lerpAngle(bodyYaw, headsetYaw, alpha)
         end
-    elseif absDiff >= minAngularDeviation then
+    elseif absDiff >= startAngle then
         lerping = true
         local alpha = math.min(1, (dynamicSpeed * deltaTime) / absDiff)
         return lerpAngle(bodyYaw, headsetYaw, alpha)
@@ -242,7 +252,8 @@ function M.update(bodyYaw, headsetYaw, deltaTime)
     end
 end
 
-function M.updateAdvanced(bodyYaw, headsetYaw, headPos, leftHandPos, rightHandPos, deltaTime)
+function M.updateAdvanced(bodyYaw, headsetYaw, headPos, leftHandPos, rightHandPos, deltaTime, maxStartAngle)
+    local startAngle = getStartAngle(maxStartAngle)
 	if headsetYaw == nil or headPos == nil or leftHandPos == nil or rightHandPos == nil then
 		return bodyYaw
 	end
@@ -279,14 +290,14 @@ function M.updateAdvanced(bodyYaw, headsetYaw, headPos, leftHandPos, rightHandPo
             lerping = false
             return headsetYaw
         else
-            local alpha = math.min(1, (dynamicSpeed * deltaTime) / math.max(absDiff, minAngularDeviation))
+            local alpha = math.min(1, (dynamicSpeed * deltaTime) / math.max(absDiff, startAngle))
             return lerpAngle(bodyYaw, headsetYaw, alpha)
         end
     elseif shouldRotate then
         -- If rotation is synced, skip angular deviation check
-        if rotationSynced or absDiff >= minAngularDeviation then
+        if rotationSynced or absDiff >= startAngle then
             lerping = true
-            local alpha = math.min(1, (dynamicSpeed * deltaTime) / math.max(absDiff, minAngularDeviation))
+            local alpha = math.min(1, (dynamicSpeed * deltaTime) / math.max(absDiff, startAngle))
             return lerpAngle(bodyYaw, headsetYaw, alpha)
         end
     end
