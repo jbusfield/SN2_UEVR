@@ -1696,6 +1696,7 @@ local function getAnimationHeadDelta(pawn, pawnYaw, settings, meshList)
 				end
 				local frameYaw = pawnYaw
 				if cache.parent ~= nil then
+					---@diagnostic disable-next-line
 					local parentRotation = cache.parent:K2_GetComponentRotation()
 					if parentRotation ~= nil then frameYaw = parentRotation.Yaw end
 				end

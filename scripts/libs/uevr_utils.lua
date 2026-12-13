@@ -4418,7 +4418,7 @@ end
 
 function M.setWidgetLayout(widget, scale, alignment)
     if widget ~= nil and WidgetLayoutLibrary ~= nil then
-        if scale ~= nil then
+        if scale ~= nil and widget.SetDesiredSizeInViewport ~= nil then
             scale = M.vector2D(scale)
             if scale ~= nil then
                 local viewportSize = WidgetLayoutLibrary:GetViewportSize(M.get_world())
@@ -4428,7 +4428,7 @@ function M.setWidgetLayout(widget, scale, alignment)
                 widget:SetDesiredSizeInViewport(M.vector2D(newSizeX, newSizeY))
             end
         end
-        if alignment ~= nil then
+        if alignment ~= nil and widget.SetAlignmentInViewport ~= nil then
             alignment = M.vector2D(alignment)
             if alignment ~= nil then
                 widget:SetAlignmentInViewport(M.vector2D(-alignment.X, -alignment.Y))

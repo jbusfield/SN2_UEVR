@@ -267,16 +267,18 @@ Usage
             class               its own class. Every actor of that class, or of a class derived from it, belongs to the mechanism
                                 (unless a mechanism with a nearer class of its own takes it).
             the Default         its settings, which are its type's. Button's (mechanisms.SETTING_KEYS):
-                activate            how engaging starts it (M.Activate): Native (default) presses the game's button (action and
-                                    button); Custom asks the game adapter (startInteraction) and checks nothing of the game:
-                                    a hand within reach of a spot is all it needs, so the player needn't look at the thing, and
-                                    the mechanism finds its nearest thing within 5 meters of the camera whether the game offers it
-                                    or not. Without the adapter's startInteraction, Custom does nothing.
-                action, button      Native's: what reaching does: tap the button once (M.Action.Tap) or hold it (M.Action.Hold);
-                                    button is an index into mechanisms.BUTTONS (a trigger is pressed fully)
+                systemToggle        its System Toggle, what engaging tells the game, saved by id (mechanisms.getButtonSystemToggles):
+                                    a button of mechanisms.BUTTONS by its id ("a" ... "rightTrigger"; default "a"), pressed as
+                                    action says (a trigger fully); "startInteraction" (M.START_INTERACTION_TOGGLE), the game
+                                    adapter's startInteractionAt or startInteraction; or an entry of the adapter's
+                                    button.systemToggles. One that is not a button checks nothing of the game: a hand within reach
+                                    of a spot is all it needs, so the player needn't look at the thing, and the mechanism finds its
+                                    nearest thing within 5 meters of the camera whether the game offers it or not. An entry saved
+                                    before System Toggle is read as one: activate 2 (Custom) as "startInteraction", else its button.
+                action              a button System Toggle's: tap the button once (M.Action.Tap) or hold it (M.Action.Hold)
                 contactDistance     reach, cm: how near its hand spot a hand has to be
                 engageWith          how a hand starts it (M.EngageWith): reaching its spot (Reach), or a grip press that starts
-                                    within reach of it (Grip; see mechanisms.new's engageWith). Reach while Native's button is a
+                                    within reach of it (Grip; see mechanisms.new's engageWith). Reach while System Toggle is a
                                     grip (mechanisms.isGripButton): libs/grip would clear the button pressed for the game.
                 promptText          what the prompt says for it (options.prompt) while promptTextCustom is true, in place of
                                     prompt.text or, with Grip, prompt.gripText (an empty text too)
@@ -363,12 +365,18 @@ Usage
                     whose interactables don't all derive from baseClass. component (optional): where the player works the thing (e.g.
                     its interaction point, where the game shows its icon), which the config UI's laser points to; without it, the
                     actor's origin. Without getNearby: every actor of baseClass within radius of origin, with no component.
-                startInteractionAt: function(actor, location) (optional) - Custom activation at the engaged spot in world space.
+                startInteractionAt: function(actor, location) (optional) - System Toggle Start Interaction at the engaged spot in
+                    world space (in place of startInteraction).
                 startInteraction: function(actor) (optional) - starts the game's interaction with the actor, for a mechanism whose
-                    activate is Custom: called once as a hand engages, with no check of the game's state (a hand within reach of a
-                    hand spot is the mechanism's only test). It may do nothing when the game wouldn't start it now; the mechanism
-                    then counts it refused after its start timeout, as it does a button press the game ignores. isBusy and
-                    isFinished say, as for Native, whether the game is working it and has finished.
+                    System Toggle is Start Interaction: called once as a hand engages, with no check of the game's state (a hand
+                    within reach of a hand spot is the mechanism's only test). It may do nothing when the game wouldn't start it now;
+                    the mechanism then counts it refused after its start timeout, as it does a button press the game ignores. isBusy
+                    and isFinished say, as for a button, whether the game is working it and has finished.
+                button: table (optional) - the game's side of Button's System Toggle (Ladder's Getting on too):
+                    systemToggles: list of {id, label, perform(actor, location)} - more System Toggle choices, for what the game
+                        would do by itself (ids distinct from the buttons' and "startInteraction"). perform runs once as a hand
+                        engages; location: where it engaged (world space), or nil. As with Start Interaction, isBusy and isFinished
+                        say whether the game took it up.
         mechanisms.hasGameAdapter() -> boolean      Whether the game set one (the config UI then can find things with it).
         mechanisms.hasAdapterFunction(path) -> boolean      Whether the game adapter has a function, by its path (e.g.
                                                     "startInteraction", "ladder.isIdle").
@@ -412,6 +420,9 @@ Usage
         mechanisms.setVariationUseDefault(mechanism, className, useDefault) -> boolean
         mechanisms.setSetting(mechanism, className, key, value)     className nil: the Default.
         mechanisms.isGripButton(index) -> boolean   Whether an index into mechanisms.BUTTONS is a grip (Left or Right Bumper).
+        mechanisms.getButtonSystemToggles() -> list Button's System Toggle choices ({id, label}): each of mechanisms.BUTTONS,
+                                                    Start Interaction (while the adapter has startInteraction or
+                                                    startInteractionAt), then the adapter's button.systemToggles.
         mechanisms.getSystemToggleBase() -> list    System Toggle's entries any type can offer ({id, label, button}): None, then
                                                     each of mechanisms.BUTTONS (button: its index). Switch, Dial and PushButton
                                                     add their own, then the game adapter's (see each module).
@@ -590,17 +601,20 @@ local SPOT_PRIORITY = 100 -- above libs/accessories' own choice of accessory, be
 M.Action = {Tap = 1, Hold = 2}
 M.Release = {GameFinishes = 1, AfterTime = 2, PullBack = 3, GripReleased = 4}
 M.EngageWith = {Reach = 1, Grip = 2}
--- How engaging starts it: the game's button pressed (Native), or the game adapter's startInteraction (Custom).
-M.Activate = {Native = 1, Custom = 2}
 -- New buttons go at the end: entries save the index.
 M.BUTTONS = {"A", "B", "X", "Y", "Left Bumper", "Right Bumper", "Left Thumbstick", "Right Thumbstick", "Left Trigger", "Right Trigger"}
 -- The entries of M.BUTTONS that are the grips (libs/grip's default grip buttons).
 local GRIP_BUTTONS = {[5] = true, [6] = true}
+-- Button's System Toggle (systemToggle) that starts the game's interaction through the game adapter (startInteractionAt or
+-- startInteraction).
+M.START_INTERACTION_TOGGLE = "startInteraction"
+-- An entry saved before System Toggle had activate (2: Custom, the adapter's startInteraction) and button (an index into M.BUTTONS).
+local LEGACY_ACTIVATE_CUSTOM = 2
 -- The Button type's settings (its Default's, and those a variation can have of its own), and what an entry uses for any it doesn't
 -- say.
-M.SETTING_KEYS = {"activate", "action", "button", "contactDistance", "engageWith", "release", "releaseAfter", "promptText",
+M.SETTING_KEYS = {"systemToggle", "action", "contactDistance", "engageWith", "release", "releaseAfter", "promptText",
 	"promptTextCustom", "spotComponent"}
-M.ENTRY_DEFAULTS = {activate = 1, action = 1, button = 1, contactDistance = 20, engageWith = 1, release = 1, releaseAfter = 1.5,
+M.ENTRY_DEFAULTS = {systemToggle = "a", action = 1, contactDistance = 20, engageWith = 1, release = 1, releaseAfter = 1.5,
 	promptText = "", promptTextCustom = false, spotComponent = ""}
 -- The Grip claim's priority in libs/grip when neither the mechanism nor the game adapter gives one.
 M.ENGAGE_GRIP_PRIORITY = 100
@@ -738,8 +752,26 @@ local function hasAdapterFunction(path)
 	end
 	return type(value) == "function"
 end
--- For the config UI (e.g. Activate: Custom without startInteraction).
+-- For the config UI (e.g. a stage's missing functions).
 M.hasAdapterFunction = hasAdapterFunction
+
+-- The adapter's Button System Toggle entries ({id, label, perform(actor, location)}).
+local function getButtonAdapterToggles()
+	local list = adapter ~= nil and type(adapter.button) == "table" and adapter.button.systemToggles or nil
+	return type(list) == "table" and list or {}
+end
+
+-- Button's System Toggle choices ({id, label}), for the config UI: each button, Start Interaction while the adapter can start an
+-- interaction, then the adapter's own.
+function M.getButtonSystemToggles()
+	local list = {}
+	for index, label in ipairs(M.BUTTONS) do list[#list + 1] = {id = common.BUTTON_IDS[index], label = label} end
+	if hasAdapterFunction("startInteractionAt") or hasAdapterFunction("startInteraction") then
+		list[#list + 1] = {id = M.START_INTERACTION_TOGGLE, label = "Start Interaction"}
+	end
+	for _, entry in ipairs(getButtonAdapterToggles()) do list[#list + 1] = {id = entry.id, label = entry.label} end
+	return list
+end
 
 local function getEntry(id)
 	local entry = id ~= nil and getParamManager():get(id) or nil
@@ -759,6 +791,24 @@ local function getOverride(entry, className)
 	local variation = getVariation(entry, className)
 	if variation ~= nil and variation.useDefault == false then return variation end
 	return nil
+end
+
+-- A saved table's (an entry's Default or a variation's) Button System Toggle, or nil when it says none. One saved before System
+-- Toggle: activate Custom is Start Interaction, else its button (Native, the button A when it says none).
+local function getSavedButtonToggle(saved)
+	if saved == nil then return nil end
+	local id = saved.systemToggle
+	if type(id) == "string" and id ~= "" then return id end
+	if tonumber(saved.activate) == LEGACY_ACTIVATE_CUSTOM then return M.START_INTERACTION_TOGGLE end
+	local index = tonumber(saved.button)
+	if index ~= nil then return common.BUTTON_IDS[index] or common.BUTTON_IDS[1] end
+	if saved.activate ~= nil then return common.BUTTON_IDS[1] end
+	return nil
+end
+
+-- The Button System Toggle that applies: the variation's own (override), else the entry's, else the default.
+local function getButtonToggle(override, entry)
+	return getSavedButtonToggle(override) or getSavedButtonToggle(entry) or M.ENTRY_DEFAULTS.systemToggle
 end
 
 -- The class object for a saved class name, while the game has it loaded. A Blueprint class comes from the asset registry
@@ -918,8 +968,8 @@ local function getViewLocation()
 	return player ~= nil and player:K2_GetActorLocation() or nil
 end
 
--- The entry's nearest actor within 5 meters of the camera that accept says yes to, whatever the game is doing with it (Activate:
--- Custom, where a hand within reach of a spot is the only test).
+-- The entry's nearest actor within 5 meters of the camera that accept says yes to, whatever the game is doing with it (a System
+-- Toggle that isn't a button, where a hand within reach of a spot is the only test).
 local function findNearestAcceptedActor(id, accept, candidates)
 	local origin = getViewLocation()
 	if origin == nil then return nil end
@@ -1033,16 +1083,18 @@ local function getRuntime(self, actor)
 			override = getOverride(entry, className)
 		end
 		runtime.contactDistance = tonumber(common.pickSetting(override, entry, "contactDistance")) or M.ENTRY_DEFAULTS.contactDistance
-		runtime.activate = tonumber(common.pickSetting(override, entry, "activate")) or M.ENTRY_DEFAULTS.activate
+		-- System Toggle: a button (runtime.button, its index into M.BUTTONS, pressed as action says), else nil and the toggle is
+		-- the game adapter's to perform.
+		runtime.systemToggle = getButtonToggle(override, entry)
+		runtime.button = common.buttonIndexOf(runtime.systemToggle)
 		runtime.action = tonumber(common.pickSetting(override, entry, "action")) or M.ENTRY_DEFAULTS.action
-		runtime.button = tonumber(common.pickSetting(override, entry, "button")) or M.ENTRY_DEFAULTS.button
 		-- Engage With and when the hands let go are Button's settings: a stage that doesn't use them (Ladder's Climbing) keeps its
-		-- own rules. Grip is Reach while Native's button is a grip: libs/grip would clear the button pressed for the game. Custom
-		-- presses no button.
+		-- own rules. Grip is Reach while System Toggle is a grip: libs/grip would clear the button pressed for the game. A System
+		-- Toggle that isn't a button presses none.
 		local mode, engageGrip = nil, false
 		if self.usesButtonSettings then
 			mode = tonumber(common.pickSetting(override, entry, "release")) or M.ENTRY_DEFAULTS.release
-			local buttonIsGrip = runtime.activate ~= M.Activate.Custom and M.isGripButton(runtime.button)
+			local buttonIsGrip = runtime.button ~= nil and M.isGripButton(runtime.button)
 			engageGrip = self.gripName == nil and not buttonIsGrip
 				and tonumber(common.pickSetting(override, entry, "engageWith")) == M.EngageWith.Grip
 		else
@@ -2066,6 +2118,8 @@ function Mechanism:getSettings(className)
 		if value == nil then value = defaults[key] end
 		settings[key] = value
 	end
+	-- System Toggle as it applies, an entry saved before it included.
+	if settings.systemToggle ~= nil then settings.systemToggle = getButtonToggle(override, entry) end
 	if not self.isData then
 		settings.contactDistance = tonumber(entry ~= nil and entry.contactDistance or nil) or self.contactDistance
 		settings.releaseAfter = tonumber(entry ~= nil and entry.releaseAfter or nil) or self.defaults.releaseAfter or 0
@@ -2218,6 +2272,7 @@ end
 local function getActorSetting(id, actor, key)
 	local entry = getEntry(id)
 	local _, className = resolveEntryID(actor)
+	if key == "systemToggle" then return getButtonToggle(getOverride(entry, className), entry) end
 	local value = common.pickSetting(getOverride(entry, className), entry, key)
 	if value == nil then
 		local _, defaults = getTypeSettings(getEntryTypeName(entry))
@@ -2264,22 +2319,22 @@ local function isStageUsed(entry, stage)
 	return false
 end
 
--- Whether an entry's Default or any variation with settings of its own has Activate: Custom (so its things are looked for by
--- distance only when one can be).
-local function usesCustomActivate(id)
+-- Whether an entry's Default or any variation with settings of its own has a System Toggle that isn't a button (so its things are
+-- looked for by distance only when one can be).
+local function usesGameToggle(id)
 	local entry = getEntry(id)
 	if entry == nil then return false end
-	if tonumber(entry.activate) == M.Activate.Custom then return true end
+	if common.buttonIndexOf(getButtonToggle(nil, entry)) == nil then return true end
 	for _, variation in pairs(type(entry.variations) == "table" and entry.variations or {}) do
 		if type(variation) == "table" and variation.useDefault == false and variation.removed ~= true
-			and tonumber(variation.activate) == M.Activate.Custom then return true end
+			and common.buttonIndexOf(getButtonToggle(variation, entry)) == nil then return true end
 	end
 	return false
 end
 
 -- One stage of a saved entry, as a mechanism. It finds the entry's actors in the stage's state (with the stage switched on for
--- their variation), or with Activate: Custom its nearest (see activate), and nothing while the game adapter lacks a function the
--- stage needs.
+-- their variation), or with a System Toggle that isn't a button its nearest (see systemToggle), and nothing while the game adapter
+-- lacks a function the stage needs.
 local function newStageMechanism(item, def, stage, name, isPrimary)
 	local id = item.id
 	local context = {id = id, name = stage.name, mechanism = nil}
@@ -2295,12 +2350,12 @@ local function newStageMechanism(item, def, stage, name, isPrimary)
 	options.name = name
 	options.entryID = id
 	options.isData = true
-	-- Activate: Custom (a stage with Button's settings): its things set to Custom are found whatever the game is doing with them,
-	-- since a hand within reach of a spot is the only test (see activate).
+	-- A System Toggle that isn't a button (a stage with Button's settings): its things set so are found whatever the game is doing
+	-- with them, since a hand within reach of a spot is the only test (see systemToggle).
 	local isCustom = nil
 	if stage.buttonSettings then
 		isCustom = function(actor)
-			if tonumber(getActorSetting(id, actor, "activate")) ~= M.Activate.Custom then return false end
+			if common.buttonIndexOf(getActorSetting(id, actor, "systemToggle")) ~= nil then return false end
 			return isIncluded == nil or isIncluded(actor)
 		end
 	end
@@ -2310,7 +2365,7 @@ local function newStageMechanism(item, def, stage, name, isPrimary)
 		if stage.find ~= nil then return stage.find(context, isIncluded) end
 		local actor = findEntryActor(id, stage.state, isIncluded)
 		context.mechanism.customCandidates = nil
-		if isCustom and usesCustomActivate(id) and (actor == nil or isCustom(actor)) then
+		if isCustom and usesGameToggle(id) and (actor == nil or isCustom(actor)) then
 			local candidates = {}
 			local nearest = findNearestAcceptedActor(id, isCustom, candidates)
 			if actor then candidates[actor:get_address()] = actor end
@@ -2333,28 +2388,38 @@ local function newStageMechanism(item, def, stage, name, isPrimary)
 	return self
 end
 
--- Button: reach a hand spot, then the button is tapped or held (Activate: Native), or the game adapter's startInteraction is called
--- once (Custom), as set for the actor's variation, with the game adapter saying whether the game is working the actor and whether
--- it finished.
+-- Button: reach a hand spot, then its System Toggle tells the game, as set for the actor's variation: a button tapped or held, or
+-- once, the game adapter's Start Interaction or one of its button.systemToggles; with the game adapter saying whether the game is
+-- working the actor and whether it finished.
 local function buildButtonStage(stage)
 	return {
 		kind = "contact",
 		driver = {
-			-- Custom: the adapter starts it, with no check of the game here. Not with Disable Mechanisms on (onEngage is called then
-			-- too; only onTick and onInput are paused).
+			-- A System Toggle that isn't a button: the adapter performs it, with no check of the game here. Not with Disable
+			-- Mechanisms on (onEngage is called then too; only onTick and onInput are paused).
 			onEngage = function(actor)
 				if actor == nil or paused then return end
-				if getRuntime(stage.mechanism, actor).activate ~= M.Activate.Custom then return end
+				local runtime = getRuntime(stage.mechanism, actor)
+				if runtime.button ~= nil then return end
 				local point = stage.mechanism.engagementPoint
-				if point ~= nil and hasAdapterFunction("startInteractionAt") then
-					adapterCall("startInteractionAt", actor, point)
-				else
-					adapterCall("startInteraction", actor)
+				if runtime.systemToggle == M.START_INTERACTION_TOGGLE then
+					if point ~= nil and hasAdapterFunction("startInteractionAt") then
+						adapterCall("startInteractionAt", actor, point)
+					else
+						adapterCall("startInteraction", actor)
+					end
+					return
+				end
+				for _, entry in ipairs(getButtonAdapterToggles()) do
+					if entry.id == runtime.systemToggle then
+						if type(entry.perform) == "function" then entry.perform(actor, point) end
+						return
+					end
 				end
 			end,
 			onInput = function(actor, state, engagedFor)
 				local runtime = getRuntime(stage.mechanism, actor)
-				if runtime.activate == M.Activate.Custom then return end
+				if runtime.button == nil then return end
 				if runtime.action == M.Action.Hold or (tonumber(engagedFor) or 0) < common.TAP_DURATION then
 					common.pressEntryButton(state, runtime.button)
 				end
@@ -2733,6 +2798,8 @@ function M.setVariationUseDefault(mechanism, className, useDefault)
 			local value = nil
 			if entry ~= nil then value = entry[key] end
 			if value == nil then value = defaults[key] end
+			-- The Default's System Toggle as it applies, one saved before System Toggle included.
+			if key == "systemToggle" then value = getButtonToggle(nil, entry) end
 			variation[key] = value
 		end
 		local key = mechanism.entryID .. "_" .. (M.getShortClassName(className) or className)

@@ -25,8 +25,12 @@ by libs/mechanisms in every mode.
     A mechanism made in code shows only its Engage With, its reach, its release and release time, and its hand spots.
 
     Engage With: Reach (reaching a hand spot starts it) or Grip (a grip pressed within reach of one starts it). Release's When I
-    release grip is offered only with Grip. Engage With is not offered while Button is a grip (Left or Right Bumper), nor for a
-    mechanism with a grip engagement of its own.
+    release grip is offered only with Grip. Engage With is not offered while System Toggle is a grip (Left or Right Bumper), nor
+    for a mechanism with a grip engagement of its own.
+
+    System Toggle (Button, and Ladder's Getting on): what engaging tells the game (mechanisms.getButtonSystemToggles): a button,
+    tapped or held as Activation says, Start Interaction, or one of the game code's own. Saved by id; a saved id the game code no
+    longer offers is listed as not available.
 
     Prompt Text: what the game's prompt says for it, for the Default or a variation of its own. Until it is edited it shows the
     game code's text for its Engage With (and follows it); once edited, the text is its own from then on, kept as typed (an empty
@@ -40,6 +44,7 @@ local uevrUtils = require("libs/uevr_utils")
 local configui = require("libs/configui")
 local accessories = require("libs/accessories")
 local controllers = require("libs/controllers")
+local common = require("libs/mechanisms/common")
 
 local M = {}
 
@@ -53,8 +58,10 @@ local RELEASE_LABELS = {"When game animation finishes", "After a set time", "Whe
 -- Release without Engage With: Grip (When I release grip is only for Grip).
 local REACH_RELEASE_LABELS = {RELEASE_LABELS[1], RELEASE_LABELS[2], RELEASE_LABELS[3]}
 local ENGAGE_LABELS = {"Reach", "Grip"}
-local ACTIVATE_LABELS = {"Native", "Custom"}
-local SETTING_WIDGETS = {"activate", "action", "button", "contactDistance", "engageWith", "release", "releaseAfter", "promptText"}
+-- Button's settings set by refreshButtonSettings' loop (System Toggle, saved by id, is set on its own).
+local SETTING_WIDGETS = {"action", "contactDistance", "engageWith", "release", "releaseAfter", "promptText"}
+-- Each Button settings panel's System Toggle ids in the order listed, by widget ID prefix (Button's, and Ladder's Getting on).
+local buttonToggleIDs = {}
 local FIND_WITH_LABELS = {"Game", "Pointing", "Nearby"}
 local FindWith = {Game = 1, Pointing = 2, Nearby = 3}
 local NEARBY_RADIUS = 5 -- m, Nearby's default radius
@@ -766,8 +773,8 @@ end
 --   ctx: {mechanism, variation (nil: the Default), usesDefault, isData, settings (the selection's, as they apply)}
 --   helpers: {saveSetting(key, value) (to the selected variation, or the Default), refresh()}
 
--- Button's six settings (Button, Activation, Engage With, Reach, Release, Let go after), under a widget ID prefix: the widgets of each type
--- that has them are its own (Button's, and Ladder's Getting on), but they edit the same saved settings.
+-- Button's settings (Engage With, Reach, System Toggle, Activation, Release, Let go after, Prompt Text), under a widget ID prefix:
+-- the widgets of each type that has them are its own (Button's, and Ladder's Getting on), but they edit the same saved settings.
 local function getButtonSettingWidgets(prefix)
 	return {
 		{widgetType = "begin_group", id = prefix .. "engage_group", isHidden = false},
@@ -775,14 +782,10 @@ local function getButtonSettingWidgets(prefix)
 		{widgetType = "end_group"},
 		{widgetType = "drag_float", id = prefix .. "contactDistance", label = "Reach (cm)", speed = 0.5, range = {1, 1000}, initialValue = 20},
 		{widgetType = "begin_group", id = prefix .. "data_group", isHidden = false},
-			-- Activate: Native presses the button below; Custom leaves starting it to the game adapter (startInteraction).
-			{widgetType = "combo", id = prefix .. "activate", label = "Activate", selections = ACTIVATE_LABELS, initialValue = 1},
+			-- System Toggle: a button (tapped or held as Activation says), Start Interaction, or one of the game code's own.
+			{widgetType = "combo", id = prefix .. "systemToggle", label = "System Toggle", selections = mechanismsModule.BUTTONS, initialValue = 1},
 			{widgetType = "begin_group", id = prefix .. "native_group", isHidden = false}, {widgetType = "indent", width = 20},
-				{widgetType = "combo", id = prefix .. "button", label = "Button", selections = mechanismsModule.BUTTONS, initialValue = 1},
 				{widgetType = "combo", id = prefix .. "action", label = "Activation", selections = ACTION_LABELS, initialValue = 1, },
-			{widgetType = "unindent", width = 20}, {widgetType = "end_group"},
-			{widgetType = "begin_group", id = prefix .. "activate_status_group", isHidden = true}, {widgetType = "indent", width = 20},
-				{widgetType = "text", id = prefix .. "activate_status", label = "Custom function not yet implemented"},
 			{widgetType = "unindent", width = 20}, {widgetType = "end_group"},
 		{widgetType = "end_group"},
 		{widgetType = "begin_group", id = prefix .. "release_group", isHidden = false},
@@ -802,14 +805,27 @@ end
 local function refreshButtonSettings(prefix, ctx, hidden)
 	local isData, settings = ctx.isData, ctx.settings
 	configui.setHidden(prefix .. "data_group", not isData or hidden)
-	-- Activate: Native shows its Button and Activation; Custom shows nothing more, unless the game code has no startInteraction.
-	local custom = isData and tonumber(settings.activate) == mechanismsModule.Activate.Custom
-	configui.setHidden(prefix .. "native_group", custom)
-	configui.setHidden(prefix .. "activate_status_group", not custom or mechanismsModule.hasAdapterFunction("startInteraction") or mechanismsModule.hasAdapterFunction("startInteractionAt"))
+	-- System Toggle: its choices, and the saved one (listed as not available when the game code no longer offers it). Activation
+	-- only with a button.
+	local toggle = type(settings.systemToggle) == "string" and settings.systemToggle or common.BUTTON_IDS[1]
+	local ids, labels, selected = {}, {}, nil
+	for _, entry in ipairs(mechanismsModule.getButtonSystemToggles()) do
+		ids[#ids + 1], labels[#labels + 1] = entry.id, entry.label
+		if entry.id == toggle then selected = #ids end
+	end
+	if selected == nil then
+		ids[#ids + 1], labels[#labels + 1] = toggle, toggle .. " (not available)"
+		selected = #ids
+	end
+	buttonToggleIDs[prefix] = ids
+	configui.setSelections(prefix .. "systemToggle", labels)
+	configui.setValue(prefix .. "systemToggle", selected, true)
+	local isButton = common.buttonIndexOf(toggle) ~= nil
+	configui.setHidden(prefix .. "native_group", not isButton)
 	configui.setHidden(prefix .. "contactDistance", hidden)
-	-- Engage With is hidden while Native's Button is a grip (Custom presses no button).
+	-- Engage With is hidden while System Toggle is a grip.
 	local canGrip = ctx.mechanism ~= nil and ctx.mechanism:canEngageWithGrip()
-		and not (isData and not custom and mechanismsModule.isGripButton(settings.button))
+		and not (isData and mechanismsModule.isGripToggle(toggle))
 	configui.setHidden(prefix .. "engage_group", hidden or not canGrip)
 	local engageGrip = canGrip and tonumber(settings.engageWith) == mechanismsModule.EngageWith.Grip
 	configui.setHidden(prefix .. "release_group", hidden)
@@ -838,17 +854,13 @@ local function refreshButtonSettings(prefix, ctx, hidden)
 end
 
 local function registerButtonSettingHandlers(prefix, helpers)
-	configui.onUpdate(prefix .. "activate", function(value)
-		helpers.saveSetting("activate", tonumber(value) or 1)
-		-- Button and Activation show only with Native, and Engage With depends on it.
+	-- The id is saved, not the list position. Activation shows only with a button, and Engage With isn't offered while it is a grip.
+	configui.onUpdate(prefix .. "systemToggle", function(value)
+		local id = (buttonToggleIDs[prefix] or {})[tonumber(value) or 1]
+		if id ~= nil then helpers.saveSetting("systemToggle", id) end
 		helpers.refresh()
 	end)
 	configui.onUpdate(prefix .. "action", function(value) helpers.saveSetting("action", tonumber(value) or 1) end)
-	configui.onUpdate(prefix .. "button", function(value)
-		helpers.saveSetting("button", tonumber(value) or 1)
-		-- Engage With isn't offered while Button is a grip.
-		helpers.refresh()
-	end)
 	configui.onUpdate(prefix .. "engageWith", function(value)
 		helpers.saveSetting("engageWith", tonumber(value) or 1)
 		-- When I release grip is offered only with Grip, and a Prompt Text not edited follows Engage With.

@@ -37,7 +37,7 @@ t:showOnce()
 --attachments.setLogLevel(LogLevel.Debug)
 --animation.setLogLevel(LogLevel.Debug)
 
--- uevrUtils.setDeveloperMode(true)
+--uevrUtils.setDeveloperMode(true)
 -- hands.enableConfigurationTool()
 -- uevrUtils.profiler:toggle(true)
 -- register_key_bind("F1", function()
@@ -75,7 +75,7 @@ local HandsType = {
 }
 
 -- Fix for hidden arms
-local versionTxt = "v1.1.0"
+local versionTxt = "v1.1.1"
 local title = "Subnautica 2, First Person Mod " .. versionTxt
 local configDefinition = {
 	{
@@ -187,20 +187,20 @@ local configDefinition = {
 				initialOpen = false,
 				label = "Advanced"
 			},
-				{
-					widgetType = "checkbox",
-					id = "leviathans_ignore_player",
-					label = "Leviathans Ignore Player",
-					initialValue = false
-				},
-				{ widgetType = "indent", width = 20 },
-				{
-					widgetType = "text",
-					id = "leviathans_ignore_player_info",
-					wrapped = true,
-					label = "Collector and Void leviathans will not target you or your TadPole. This uses the game's own Cheat.UnlimitedHealth tag, which other game systems may also respond to.",
-				},
-				{ widgetType = "unindent", width = 20 },
+				-- {
+				-- 	widgetType = "checkbox",
+				-- 	id = "leviathans_ignore_player",
+				-- 	label = "Leviathans Ignore Player",
+				-- 	initialValue = false
+				-- },
+				-- { widgetType = "indent", width = 20 },
+				-- {
+				-- 	widgetType = "text",
+				-- 	id = "leviathans_ignore_player_info",
+				-- 	wrapped = true,
+				-- 	label = "Collector and Void leviathans will not target you or your TadPole. This uses the game's own Cheat.UnlimitedHealth tag, which other game systems may also respond to.",
+				-- },
+				-- { widgetType = "unindent", width = 20 },
                 {
 					widgetType = "checkbox",
 					id = "disable_reflections",
@@ -240,18 +240,18 @@ local configDefinition = {
 -- }
 -- ui.setHeadLockedUIOptions(options)
 
-register_key_bind("F2", function()
-	plugin.showDebug = true
-	local loc = controllers.getControllerLocation(Handed.Right)
-	local dir = controllers.getControllerDirection(Handed.Right)
-	local endLoc = loc + (dir * 500)
-	if loc ~= nil then
-		--plugin.executeFunction(kismet_system_library, "LineTraceSingle", uevrUtils.get_world(), {X=loc.X,Y=loc.Y,Z=loc.Z}, {X=endLoc.X,Y=endLoc.Y,Z=endLoc.Z}, 0, false, {pawn}, 0, {}, true, {R=0,G=0,B=0,A=0}, {R=0,G=0,B=0,A=0}, 0, onLineTraceSingleComplete)
-		--plugin.executeFunction(kismet_system_library, "LineTraceMulti", uevrUtils.get_world(), {X=loc.X,Y=loc.Y,Z=loc.Z}, {X=endLoc.X,Y=endLoc.Y,Z=endLoc.Z}, 0, false, {pawn}, 0, {}, true, {R=0,G=0,B=0,A=0}, {R=0,G=0,B=0,A=0}, 0, onLineTraceMultiComplete)
-		local result = plugin.executeFunction(kismet_system_library, "LineTraceMulti", uevrUtils.get_world(), loc, endLoc, 19, false, {pawn}, 0, {}, true, zero_color, zero_color, 0)
-	end
-	plugin.showDebug = false
-end)
+-- register_key_bind("F2", function()
+-- 	plugin.showDebug = true
+-- 	local loc = controllers.getControllerLocation(Handed.Right)
+-- 	local dir = controllers.getControllerDirection(Handed.Right)
+-- 	local endLoc = loc + (dir * 500)
+-- 	if loc ~= nil then
+-- 		--plugin.executeFunction(kismet_system_library, "LineTraceSingle", uevrUtils.get_world(), {X=loc.X,Y=loc.Y,Z=loc.Z}, {X=endLoc.X,Y=endLoc.Y,Z=endLoc.Z}, 0, false, {pawn}, 0, {}, true, {R=0,G=0,B=0,A=0}, {R=0,G=0,B=0,A=0}, 0, onLineTraceSingleComplete)
+-- 		--plugin.executeFunction(kismet_system_library, "LineTraceMulti", uevrUtils.get_world(), {X=loc.X,Y=loc.Y,Z=loc.Z}, {X=endLoc.X,Y=endLoc.Y,Z=endLoc.Z}, 0, false, {pawn}, 0, {}, true, {R=0,G=0,B=0,A=0}, {R=0,G=0,B=0,A=0}, 0, onLineTraceMultiComplete)
+-- 		local result = plugin.executeFunction(kismet_system_library, "LineTraceMulti", uevrUtils.get_world(), loc, endLoc, 19, false, {pawn}, 0, {}, true, zero_color, zero_color, 0)
+-- 	end
+-- 	plugin.showDebug = false
+-- end)
 
 local function cleanup()
     status = {}
